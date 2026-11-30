@@ -50,7 +50,7 @@ gcloud services enable cloudfunctions.googleapis.com run.googleapis.com cloudbui
 | `STATE_BUCKET`        | `<BUCKET>`                            | Pflicht. Fehlt er, antwortet die Function mit 500.         |
 | `UPLOAD_POST_USER`    | `Dachse`                              | Profil bei upload-post.com. Für Tests ein Test-Profil.     |
 | `UPLOAD_POST_API_KEY` | aus Secret Manager (`<SECRET_NAME>`)  | Nie als Klartext in `--set-env-vars`.                      |
-| `CLUB_ID`, `SPONSORS` | nicht gesetzt                          | Defaults: `621`, `U12=Böhnke.png;U14=Mann.png;U16=Stockmeyer.webp;U18=Mittelstedt.png` |
+| `CLUB_ID`, `SPONSORS` | nicht gesetzt                          | Defaults: `621`, `U8=Böhnke.png;U10=Böhnke.png;U12=Alupor.png;U14=Alupor.png;U16 1=Stockmeyer.webp;U16 2=Hilgo.png;U18=Böhnke.png;U20=Böhnke.png` |
 
 Bei mehreren Mannschaften einer Altersklasse bekommt jede ihren eigenen Sponsor über `U16 1=…;U16 2=…`.
 Ein Eintrag nur mit der Altersklasse (`U16=…`) gilt für jede Mannschaft ohne eigenen Eintrag. Die Nummer kommt aus dem

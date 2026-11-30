@@ -14,11 +14,15 @@ public class AppConfigTests
         Assert.Null(cfg.UploadPostApiKey);
         Assert.Equal("Dachse", cfg.UploadPostUser);
         Assert.Null(cfg.StateBucket);
-        Assert.Equal("Mann.png", cfg.Sponsors["U14"]);
-        Assert.Equal("Böhnke.png", cfg.Sponsors["U12"]);
-        Assert.Equal("Stockmeyer.webp", cfg.Sponsors["U16"]);
-        Assert.Equal("Mittelstedt.png", cfg.Sponsors["U18"]);
-        Assert.Equal(4, cfg.Sponsors.Count);
+        Assert.Equal("Böhnke.png", cfg.Sponsors["U8"]);
+        Assert.Equal("Böhnke.png", cfg.Sponsors["U10"]);
+        Assert.Equal("Alupor.png", cfg.Sponsors["U12"]);
+        Assert.Equal("Alupor.png", cfg.Sponsors["U14"]);
+        Assert.Equal("Stockmeyer.webp", cfg.Sponsors["U16 1"]);
+        Assert.Equal("Hilgo.png", cfg.Sponsors["U16 2"]);
+        Assert.Equal("Böhnke.png", cfg.Sponsors["U18"]);
+        Assert.Equal("Böhnke.png", cfg.Sponsors["U20"]);
+        Assert.Equal(8, cfg.Sponsors.Count);
     }
 
     [Fact]

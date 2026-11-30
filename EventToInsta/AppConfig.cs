@@ -11,7 +11,7 @@ public record AppConfig(
 {
     public const int DefaultClubId = 621;
     public const string DefaultUploadPostUser = "Dachse";
-    public const string DefaultSponsors = "U12=Böhnke.png;U14=Mann.png;U16=Stockmeyer.webp;U18=Mittelstedt.png";
+    public const string DefaultSponsors = "U8=Böhnke.png;U10=Böhnke.png;U12=Alupor.png;U14=Alupor.png;U16 1=Stockmeyer.webp;U16 2=Hilgo.png;U18=Böhnke.png;U20=Böhnke.png";
 
     /// <summary>Liest die Umgebungsvariablen; leere Werte gelten als nicht gesetzt.</summary>
     public static AppConfig FromEnvironment(Func<string, string?> getEnv)
