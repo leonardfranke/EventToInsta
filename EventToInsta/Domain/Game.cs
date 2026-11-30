@@ -18,6 +18,7 @@ namespace EventToInsta.Domain
     }
 
     /// <param name="Kickoff">Berliner Ortszeit, DateTimeKind.Unspecified.</param>
+    /// <param name="TeamNumber">Mannschaftsnummer innerhalb der Altersklasse (U16 1, U16 2); null bei nur einer Mannschaft.</param>
     public record Game(
         int MatchId,
         string AgeClass,
@@ -27,10 +28,13 @@ namespace EventToInsta.Domain
         Team GuestTeam,
         string? Place,
         Score? Result,
-        int ClubId)
+        int ClubId,
+        int? TeamNumber = null)
     {
         public bool IsHome => HomeTeam.ClubId == ClubId;
         public bool IsHerren => AgeClass == "Senioren";
+        /// <summary>Altersklasse mit Mannschaftsnummer für die Anzeige, z. B. „U16 2“.</summary>
+        public string AgeLabel => TeamNumber is int n ? $"{AgeClass} {n}" : AgeClass;
         public Team Us => IsHome ? HomeTeam : GuestTeam;
         public Team Opponent => IsHome ? GuestTeam : HomeTeam;
         public bool HasResult => Result != null;

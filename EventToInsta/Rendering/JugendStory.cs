@@ -54,7 +54,7 @@ public static class JugendStory
 
     internal sealed record ListLayout(float HeaderBottom, float FooterTop, IReadOnlyList<SKRect> Cards);
 
-    public static void DrawPreview(SKCanvas c, JugendPreview r, Func<string, SKBitmap?> sponsorFor)
+    public static void DrawPreview(SKCanvas c, JugendPreview r, Func<Game, SKBitmap?> sponsorFor)
     {
         EnsureFits(r.Games.Count);
         CourtBackground.Draw(c, SKRect.Create(0, 0, Theme.Width, Theme.Height));
@@ -64,14 +64,14 @@ public static class JugendStory
         for (var i = 0; i < r.Games.Count; i++)
         {
             var g = r.Games[i];
-            using var sponsor = sponsorFor(g.AgeClass);
+            using var sponsor = sponsorFor(g);
             DrawPreviewCard(c, layout.Cards[i], g, PreviewInfoLine(g), sponsor);
         }
 
         DrawFooter(c, "KOMMT VORBEI & FEUERT UNS AN!");
     }
 
-    public static void DrawResult(SKCanvas c, JugendResult r, Func<string, SKBitmap?> sponsorFor)
+    public static void DrawResult(SKCanvas c, JugendResult r, Func<Game, SKBitmap?> sponsorFor)
     {
         EnsureFits(r.Games.Count);
         if (r.Games.Any(g => !g.HasResult))
@@ -85,7 +85,7 @@ public static class JugendStory
         for (var i = 0; i < r.Games.Count; i++)
         {
             var g = r.Games[i];
-            using var sponsor = sponsorFor(g.AgeClass);
+            using var sponsor = sponsorFor(g);
             DrawResultCard(c, layout.Cards[i], g, sponsor, scoreColumnWidth);
         }
 
@@ -190,7 +190,7 @@ public static class JugendStory
     {
         DrawCardBody(c, card, border: null);
         var age = SKRect.Create(card.Left + PadX, card.MidY - AgeSize / 2, AgeSize, AgeSize);
-        DrawAge(c, age, g.AgeClass, 15 * S);
+        DrawAge(c, age, g.AgeLabel, 15 * S);
 
         var right = card.Right - PadX;
         if (sponsor != null)
@@ -206,7 +206,7 @@ public static class JugendStory
         var win = g.IsWin == true;
         DrawCardBody(c, card, border: win ? Theme.Blue : Theme.Grey);
         var age = ResultAgeBox(card);
-        DrawAge(c, age, g.AgeClass, 14 * S);
+        DrawAge(c, age, g.AgeLabel, 14 * S);
 
         var color = win ? Theme.Blue : Theme.LossText;
         DrawResultColumn(c, $"{g.OwnPoints}:{g.OpponentPoints}", win ? "SIEG" : "NIEDERLAGE",

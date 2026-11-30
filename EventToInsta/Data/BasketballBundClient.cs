@@ -17,12 +17,14 @@ namespace EventToInsta.Data
     public sealed class BasketballBundClient(HttpClient http, int clubId, Action<string>? log = null) : IGameSource, ILogoSource
     {
         private const int MinLogoBytes = 2000;
+        private const int RosterRangeDays = 365;
 
         public async Task<IReadOnlyList<Game>> LoadGamesAsync(CancellationToken ct = default)
         {
             var response = await http.GetFromJsonAsync<MatchesResponse>(
                 $"rest/club/id/{clubId}/actualmatches?justHome=false&rangeDays=7", ct);
-            var games = GameMapper.Map(response?.Data?.Matches ?? new List<MatchDto>(), clubId, log);
+            var roster = await LoadRosterAsync(ct);
+            var games = GameMapper.Map(response?.Data?.Matches ?? new List<MatchDto>(), clubId, log, roster);
 
             var result = new List<Game>();
             foreach (var game in games)
@@ -44,6 +46,26 @@ namespace EventToInsta.Data
             {
                 log?.Invoke($"Warnung: Logo von Team {teamPermanentId} nicht geladen ({e.GetType().Name}: {e.Message}).");
                 return null;
+            }
+        }
+
+        /// <summary>
+        /// Spiele der umliegenden Wochen, nur um mehrere Mannschaften einer Altersklasse zu erkennen (U16 1/U16 2).
+        /// Schlägt die Abfrage fehl, wird nur aus den Spielen der Woche nummeriert.
+        /// </summary>
+        private async Task<IReadOnlyList<MatchDto>> LoadRosterAsync(CancellationToken ct)
+        {
+            try
+            {
+                var response = await http.GetFromJsonAsync<MatchesResponse>(
+                    $"rest/club/id/{clubId}/actualmatches?justHome=false&rangeDays={RosterRangeDays}", ct);
+                return response?.Data?.Matches ?? [];
+            }
+            catch (Exception e) when (IsTransient(e, ct))
+            {
+                log?.Invoke($"Warnung: Mannschaftsliste nicht geladen ({e.GetType().Name}: {e.Message}); "
+                    + "Mannschaftsnummern nur aus den Spielen dieser Woche.");
+                return [];
             }
         }
 

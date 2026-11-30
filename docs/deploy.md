@@ -52,6 +52,10 @@ gcloud services enable cloudfunctions.googleapis.com run.googleapis.com cloudbui
 | `UPLOAD_POST_API_KEY` | aus Secret Manager (`<SECRET_NAME>`)  | Nie als Klartext in `--set-env-vars`.                      |
 | `CLUB_ID`, `SPONSORS` | nicht gesetzt                          | Defaults: `621`, `U12=Böhnke.png;U14=Mann.png;U16=Stockmeyer.webp;U18=Mittelstedt.png` |
 
+Bei mehreren Mannschaften einer Altersklasse bekommt jede ihren eigenen Sponsor über `U16 1=…;U16 2=…`.
+Ein Eintrag nur mit der Altersklasse (`U16=…`) gilt für jede Mannschaft ohne eigenen Eintrag. Die Nummer kommt aus dem
+Teamnamen bei basketball-bund.net („SV Bad Laer II“ ist 2, die Mannschaft ohne Zusatz ist 1).
+
 > **Umbenennung:** Die alte Umgebungsvariable `upload_posts_api_key` ersetzt jetzt `UPLOAD_POST_API_KEY`.
 > Eine bestehende Function oder ein bestehendes Secret-Mapping mit dem alten Namen wird nicht mehr gelesen.
 

@@ -1,3 +1,4 @@
+using EventToInsta.Domain;
 using SkiaSharp;
 
 namespace EventToInsta.Rendering;
@@ -10,6 +11,12 @@ public sealed class AssetStore(
     private readonly HashSet<string> _warnedMissing = new(StringComparer.Ordinal);
 
     public SKBitmap ClubLogo() => Decode(Path.Combine(imagesDirectory, "Logos", "Dachse.png"));
+
+    /// <summary>
+    /// Sponsor einer Mannschaft: zuerst „U16 2“ (Mannschaft ohne Nummer gilt als 1), dann die ganze Altersklasse „U16“.
+    /// </summary>
+    public SKBitmap? SponsorLogo(Game game) =>
+        SponsorLogo($"{game.AgeClass} {game.TeamNumber ?? 1}") ?? SponsorLogo(game.AgeClass);
 
     public SKBitmap? SponsorLogo(string ageClass)
     {

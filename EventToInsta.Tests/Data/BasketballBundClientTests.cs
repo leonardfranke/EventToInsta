@@ -100,6 +100,50 @@ namespace EventToInsta.Tests.Data
             Assert.DoesNotContain(games, g => g.MatchId == 1002);
         }
 
+        private const string RosterPath = "/rest/club/id/621/actualmatches?justHome=false&rangeDays=365";
+
+        private const string U16Week = """
+            {"data":{"matches":[{"matchId":2001,"ligaData":{"akName":"U16","skName":"Landesliga"},
+              "homeTeam":{"teamPermanentId":11,"teamname":"SV Bad Laer","teamnameSmall":"SVBL","clubId":621},
+              "guestTeam":{"teamPermanentId":90,"teamname":"SC Melle","teamnameSmall":"SCM","clubId":700},
+              "kickoffDate":"2026-11-28","kickoffTime":"14:00"}]}}
+            """;
+
+        private const string U16Roster = """
+            {"data":{"matches":[{"matchId":2002,"ligaData":{"akName":"U16","skName":"Regionsklasse"},
+              "homeTeam":{"teamPermanentId":12,"teamname":"SV Bad Laer II","teamnameSmall":"SVBL2","clubId":621},
+              "guestTeam":{"teamPermanentId":91,"teamname":"TSG Dissen","teamnameSmall":"TSG","clubId":701},
+              "kickoffDate":"2026-12-12","kickoffTime":"12:00"}]}}
+            """;
+
+        [Fact]
+        public async Task LoadGames_SecondTeamOnlyInRoster_NumbersFirstTeam()
+        {
+            var client = CreateClient(path =>
+                path == MatchesPath ? Json(U16Week)
+                : path == RosterPath ? Json(U16Roster)
+                : new HttpResponseMessage(HttpStatusCode.NotFound));
+
+            var g = Assert.Single(await client.LoadGamesAsync());
+
+            Assert.Equal("U16 1", g.AgeLabel);
+        }
+
+        [Fact]
+        public async Task LoadGames_RosterFails_WarnsAndLoadsGames()
+        {
+            var log = new List<string>();
+            var client = CreateClient(path =>
+                path == MatchesPath ? Json(U16Week)
+                : path == RosterPath ? throw new HttpRequestException("weg")
+                : new HttpResponseMessage(HttpStatusCode.NotFound), log.Add);
+
+            var g = Assert.Single(await client.LoadGamesAsync());
+
+            Assert.Equal("U16", g.AgeLabel);
+            Assert.Contains(log, l => l.Contains("Mannschaftsliste"));
+        }
+
         [Fact]
         public async Task LoadTeamLogo_SmallResponse_ReturnsNull()
         {

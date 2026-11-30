@@ -20,6 +20,7 @@ public sealed class SampleGameSource(IClock clock, SampleSet set) : IGameSource
     public const string LongOpponentName = "Spielgemeinschaft Osnabrücker Land Nordwest Basketball e. V.";
 
     private static readonly Team Us = new(1000, "SV Bad Laer", "Bad Laer", ClubId);
+    private static readonly Team Us2 = new(1001, "SV Bad Laer II", "Bad Laer 2", ClubId);
 
     public Task<IReadOnlyList<Game>> LoadGamesAsync(CancellationToken ct = default)
     {
@@ -45,11 +46,11 @@ public sealed class SampleGameSource(IClock clock, SampleSet set) : IGameSource
 
             Home(9011, "U12", "Bezirksliga U12", At(1, 10), Opp(5011, "TSG Dissen", "TSGD"), "Bad Laer"),
             Home(9012, "U14", "Bezirksoberliga U14", At(1, 12), Opp(5012, LongOpponentName, "SGOL"), "Bad Laer"),
-            Home(9013, "U16", "Bezirksliga U16", At(1, 14), Opp(5013, "SC Melle", "SCM2"), "Bad Laer"),
+            Home(9013, "U16", "Bezirksliga U16", At(1, 14), Opp(5013, "SC Melle", "SCM2"), "Bad Laer") with { TeamNumber = 1 },
             Home(9014, "U18", "Oberliga U18", At(0, 11), Opp(5014, "Osnabrücker SC", "OSC"), "Glandorf"),
             Home(9015, "U10", "Kreisliga U10", At(0, 13), Opp(5015, "TuS Bersenbrück", "TUSB"), "Bad Laer"),
             Home(9016, "U14", "Bezirksliga U14", At(0, 15), Opp(5016, "BBC Bramsche", "BBCB"), null),
-            Home(9017, "U16", "Bezirksoberliga U16", At(4, 18), Opp(5017, "TV Bad Rothenfelde", "TVBR"), "Bad Laer"),
+            Home(9017, "U16", "Kreisliga U16", At(4, 18), Opp(5017, "TV Bad Rothenfelde", "TVBR"), "Bad Laer", us: Us2) with { TeamNumber = 2 },
 
             Away(9021, "U12", "Bezirksliga U12", At(1, 15), Opp(5021, "Sparta Werlte", "SPW"), "Werlte"),
             Away(9022, "U18", "Oberliga U18", At(0, 12), Opp(5022, "Artland Dragons", "ART"), "Quakenbrück"),
@@ -74,8 +75,8 @@ public sealed class SampleGameSource(IClock clock, SampleSet set) : IGameSource
 
     private static Team Opp(int permanentId, string name, string shortName) => new(permanentId, name, shortName, 9999);
 
-    private static Game Home(int id, string age, string league, DateTime kickoff, Team opponent, string? place, Score? result = null) =>
-        new(id, age, league, kickoff, Us, opponent, place, result, ClubId);
+    private static Game Home(int id, string age, string league, DateTime kickoff, Team opponent, string? place, Score? result = null, Team? us = null) =>
+        new(id, age, league, kickoff, us ?? Us, opponent, place, result, ClubId);
 
     private static Game Away(int id, string age, string league, DateTime kickoff, Team opponent, string? place, Score? result = null) =>
         new(id, age, league, kickoff, opponent, Us, place, result, ClubId);

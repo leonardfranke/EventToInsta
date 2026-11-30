@@ -29,6 +29,48 @@ namespace EventToInsta.Tests.Domain
 
         private static Game One(MatchDto m) => Assert.Single(GameMapper.Map(new[] { m }, Us));
 
+        private static TeamDto Own(int permanentId, string name) =>
+            new() { TeamPermanentId = permanentId, TeamName = name, TeamNameSmall = "SVBL", ClubId = Us };
+
+        [Fact]
+        public void Map_TwoOwnTeamsInAgeClass_NumbersBoth()
+        {
+            var games = GameMapper.Map(new[]
+            {
+                M(Own(1, "SV Bad Laer"), T(Other)),
+                M(T(Other), Own(2, "SV Bad Laer II")),
+                M(Own(3, "SV Bad Laer"), T(Other), ak: "U14"),
+            }, Us);
+
+            Assert.Equal(new[] { "U16 1", "U16 2", "U14" }, games.Select(g => g.AgeLabel));
+        }
+
+        [Fact]
+        public void Map_OnlySecondTeamPlays_StillShowsNumber()
+        {
+            var g = One(M(Own(2, "SV Bad Laer 2"), T(Other)));
+            Assert.Equal(2, g.TeamNumber);
+            Assert.Equal("U16 2", g.AgeLabel);
+        }
+
+        [Fact]
+        public void Map_SecondTeamOnlyInRoster_FirstTeamStillNumbered()
+        {
+            var roster = new[] { M(T(Other), Own(2, "SV Bad Laer II"), date: "2026-12-12", abgesagt: true) };
+
+            var g = Assert.Single(GameMapper.Map(new[] { M(Own(1, "SV Bad Laer"), T(Other)) }, Us, roster: roster));
+
+            Assert.Equal("U16 1", g.AgeLabel);
+        }
+
+        [Fact]
+        public void Map_SingleTeam_NoNumber()
+        {
+            var g = One(M(Own(1, "SV Bad Laer U20"), T(Other), ak: "U18"));
+            Assert.Null(g.TeamNumber);
+            Assert.Equal("U18", g.AgeLabel);
+        }
+
         [Fact]
         public void Map_AwayGame_ComputesPointsFromBadLaerPerspective()
         {

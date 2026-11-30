@@ -31,7 +31,10 @@ public record AppConfig(
             ParseSponsors(Get("SPONSORS") ?? DefaultSponsors));
     }
 
-    /// <summary>Format <c>AK=Datei;AK=Datei</c>.</summary>
+    /// <summary>
+    /// Format <c>AK=Datei;AK=Datei</c>. Bei mehreren Mannschaften einer Altersklasse auch <c>U16 1=Datei;U16 2=Datei</c>;
+    /// ein Eintrag nur mit Altersklasse gilt für jede ihrer Mannschaften ohne eigenen Eintrag.
+    /// </summary>
     private static IReadOnlyDictionary<string, string> ParseSponsors(string value)
     {
         var result = new Dictionary<string, string>();
