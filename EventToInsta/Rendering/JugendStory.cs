@@ -98,8 +98,8 @@ public static class JugendStory
 
     internal static string PreviewDateLine(JugendPreview r)
     {
-        var start = r.WeekStart;
-        var end = r.WeekEnd;
+        var start = r.From;
+        var end = r.To;
         var range = start == end ? $"{end:dd.MM.}"
             : start.Month == end.Month && start.Year == end.Year ? $"{start:dd.}–{end:dd.MM.}"
             : $"{start:dd.MM.}–{end:dd.MM.}";

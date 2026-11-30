@@ -308,6 +308,7 @@ public sealed class JugendStoryTests : IDisposable
     [InlineData(2026, 11, 23, 2026, 11, 29, 1, 1, "Diese Woche · 23.–29.11.")]
     [InlineData(2026, 11, 30, 2026, 12, 6, 1, 1, "Diese Woche · 30.11.–06.12.")]
     [InlineData(2026, 11, 23, 2026, 11, 29, 2, 3, "Diese Woche · 23.–29.11. (2/3)")]
+    [InlineData(2026, 12, 5, 2026, 12, 6, 1, 1, "Diese Woche · 05.–06.12.")]
     public void PreviewDateLine_FormatsWeekRange(int y1, int m1, int d1, int y2, int m2, int d2, int part, int count, string expected)
     {
         var r = new JugendPreview(new DateOnly(y1, m1, d1), new DateOnly(y2, m2, d2), [], part, count);

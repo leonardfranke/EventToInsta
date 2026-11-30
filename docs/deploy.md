@@ -149,7 +149,7 @@ Beide Jobs ohne Wiederholungen (`--max-retry-attempts=0`). Doppelte Posts verhin
 `Idempotency-Key`. Was nach einem Fehlschlag passiert, hängt vom Job ab:
 
 - **Ergebnisse:** Ein fehlgeschlagener Beitrag wird beim nächsten stündlichen Lauf nachgeholt.
-- **Vorschau:** Läuft nur montags um 08:00. Ein Fehlschlag wird **nicht** automatisch nachgeholt, sondern
+- **Vorschau:** Läuft nur donnerstags um 15:00. Ein Fehlschlag wird **nicht** automatisch nachgeholt, sondern
   muss von Hand neu ausgelöst werden (`gcloud scheduler jobs run eventtoinsta-preview --location=europe-west3`).
   Das ist gefahrlos: Ist die Vorschau der Woche schon gepostet (`previewWeek` in `posted.json`), wird
   sie übersprungen.
@@ -165,7 +165,7 @@ Scheduler einen langen Lauf abbrechen.
 
 ```sh
 gcloud scheduler jobs create http eventtoinsta-preview --location=europe-west3 \
-  --schedule="0 8 * * 1" --time-zone="Europe/Berlin" --max-retry-attempts=0 --attempt-deadline=1800s \
+  --schedule="0 15 * * 4" --time-zone="Europe/Berlin" --max-retry-attempts=0 --attempt-deadline=1800s \
   --uri="<FUNCTION_URL>?job=preview" --http-method=GET \
   --oidc-service-account-email=<INVOKER_SA> --oidc-token-audience="<FUNCTION_URL>"
 
@@ -175,7 +175,8 @@ gcloud scheduler jobs create http eventtoinsta-results --location=europe-west3 \
   --oidc-service-account-email=<INVOKER_SA> --oidc-token-audience="<FUNCTION_URL>"
 ```
 
-- `eventtoinsta-preview`: montags 08:00 Uhr, Vorschau der Woche.
+- `eventtoinsta-preview`: donnerstags 15:00 Uhr, Vorschau bis Sonntag. Das Datum der Jugend-Vorschau
+  reicht vom ersten bis zum letzten Spiel, umfasst aber immer Samstag und Sonntag.
 - `eventtoinsta-results`: täglich stündlich 12 bis 23 Uhr, neue Ergebnisse.
 
 Wer zuerst ohne Posts deployen will, legt die Jobs an und pausiert sie sofort:

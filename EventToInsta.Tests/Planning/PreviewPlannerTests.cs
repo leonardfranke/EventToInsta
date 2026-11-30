@@ -28,8 +28,45 @@ public class PreviewPlannerTests
         Assert.Matches(@"^jugend-preview-1-[0-9a-f]{8}\.jpg$", j.FileName);
         // Heim (1, 4) und Auswärts (5) in einer Liste, nach Anpfiff sortiert
         Assert.Equal(new[] { 1, 4, 5 }, j.Games.Select(g => g.MatchId).ToArray());
-        Assert.Equal(Today, j.WeekStart);
-        Assert.Equal(new DateOnly(2026, 11, 22), j.WeekEnd);
+        // Erstes Spiel Freitag 20.11., Wochenende bis Sonntag 22.11.
+        Assert.Equal(new DateOnly(2026, 11, 20), j.From);
+        Assert.Equal(new DateOnly(2026, 11, 22), j.To);
+    }
+
+    [Theory]
+    [InlineData(new[] { 21, 22 }, 21, 22)]  // nur Wochenende
+    [InlineData(new[] { 21 }, 21, 22)]      // nur Samstag: Sonntag bleibt im Datum
+    [InlineData(new[] { 22 }, 21, 22)]      // nur Sonntag: Samstag bleibt im Datum
+    [InlineData(new[] { 19, 21 }, 19, 22)]  // Donnerstag bis Wochenende
+    public void Preview_JugendDateRange_FirstToLastGameAtLeastWeekend(int[] days, int from, int to)
+    {
+        var games = days.Select((d, i) => GameFactory.Make(i + 1, At(d))).ToArray();
+
+        var j = Assert.IsType<JugendPreview>(Assert.Single(PreviewPlanner.Plan(games, Today, 6)));
+
+        Assert.Equal(new DateOnly(2026, 11, from), j.From);
+        Assert.Equal(new DateOnly(2026, 11, to), j.To);
+    }
+
+    [Fact]
+    public void Preview_JugendDateRange_SameForAllParts()
+    {
+        var games = new[] { GameFactory.Make(1, At(20)), GameFactory.Make(2, At(21)), GameFactory.Make(3, At(22)) };
+
+        var parts = PreviewPlanner.Plan(games, Today, 1).Cast<JugendPreview>().ToList();
+
+        Assert.Equal(3, parts.Count);
+        Assert.All(parts, p => Assert.Equal((new DateOnly(2026, 11, 20), new DateOnly(2026, 11, 22)), (p.From, p.To)));
+    }
+
+    [Fact]
+    public void Preview_OnSunday_JugendDateIsJustSunday()
+    {
+        var sunday = new DateOnly(2026, 11, 22);
+
+        var j = Assert.IsType<JugendPreview>(Assert.Single(PreviewPlanner.Plan([GameFactory.Make(1, At(22))], sunday, 6)));
+
+        Assert.Equal((sunday, sunday), (j.From, j.To));
     }
 
     [Fact]

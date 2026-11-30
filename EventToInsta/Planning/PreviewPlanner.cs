@@ -25,9 +25,27 @@ public static class PreviewPlanner
 
         // Jugend: Heim und Auswärts gemeinsam, nach Anpfiff sortiert („vs“ bzw. „@ … in Ort“ auf der Karte).
         var jugend = inWindow.Where(g => !g.IsHerren).ToList();
+        if (jugend.Count == 0)
+            return plan;
+
+        var (from, to) = JugendDateRange(jugend, today, weekEnd);
         var parts = Chunker.SplitEvenly(jugend, maxCardsPerImage);
         for (var i = 0; i < parts.Count; i++)
-            plan.Add(new JugendPreview(today, weekEnd, parts[i], i + 1, parts.Count));
+            plan.Add(new JugendPreview(from, to, parts[i], i + 1, parts.Count));
         return plan;
+    }
+
+    /// <summary>
+    /// Vom ersten bis zum letzten Spiel aller Teile, aber immer mit dem ganzen Wochenende (Samstag und Sonntag,
+    /// soweit nicht schon vorbei).
+    /// </summary>
+    private static (DateOnly From, DateOnly To) JugendDateRange(IReadOnlyList<Game> jugend, DateOnly today, DateOnly sunday)
+    {
+        var saturday = sunday.AddDays(-1);
+        var first = DateOnly.FromDateTime(jugend[0].Kickoff);
+        var last = DateOnly.FromDateTime(jugend[^1].Kickoff);
+        var from = first < saturday ? first : saturday < today ? today : saturday;
+        var to = last > sunday ? last : sunday;
+        return (from, to);
     }
 }

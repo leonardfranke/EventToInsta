@@ -21,9 +21,11 @@ public abstract record StoryRequest(string FileName)
 public record HerrenPreview(Game Game)
     : StoryRequest($"herren-preview-{Game.MatchId}.jpg");
 
+/// <param name="From">Erster Tag im Datum der Ankündigung (erstes Spiel, spätestens Samstag).</param>
+/// <param name="To">Letzter Tag im Datum der Ankündigung (letztes Spiel, frühestens Sonntag).</param>
 public record JugendPreview(
-    DateOnly WeekStart,
-    DateOnly WeekEnd,
+    DateOnly From,
+    DateOnly To,
     IReadOnlyList<Game> Games,
     int Part,
     int PartCount)
