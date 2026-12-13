@@ -72,4 +72,35 @@ public class AppConfigTests
         var e = Assert.Throws<ArgumentException>(() => AppConfig.FromEnvironment(Env(("CLUB_ID", "abc"))));
         Assert.Contains("CLUB_ID", e.Message);
     }
+
+    [Fact]
+    public void FromEnvironment_PublisherDefaultsToUploadPost()
+    {
+        var cfg = AppConfig.FromEnvironment(Env());
+
+        Assert.Equal("upload-post", cfg.Publisher);
+        Assert.Equal("graph.instagram.com", cfg.Instagram!.ApiHost);
+        Assert.Equal("v25.0", cfg.Instagram.ApiVersion);
+        Assert.Null(cfg.Instagram.AccessToken);
+    }
+
+    [Fact]
+    public void FromEnvironment_ReadsInstagramVariables()
+    {
+        var cfg = AppConfig.FromEnvironment(Env(
+            ("PUBLISHER", "Instagram"), ("INSTAGRAM_USER_ID", "1784"), ("INSTAGRAM_ACCESS_TOKEN", "tok"),
+            ("MEDIA_BUCKET", "media"), ("INSTAGRAM_API_HOST", "graph.facebook.com"), ("INSTAGRAM_API_VERSION", "v26.0")));
+
+        Assert.Equal("instagram", cfg.Publisher);
+        Assert.Equal(new InstagramConfig("1784", "tok", "media", "graph.facebook.com", "v26.0"), cfg.Instagram);
+    }
+
+    [Theory]
+    [InlineData("PUBLISHER", "facebook")]
+    [InlineData("INSTAGRAM_API_HOST", "example.com")]
+    public void FromEnvironment_InvalidPublisherSettings_Throw(string key, string value)
+    {
+        var e = Assert.Throws<ArgumentException>(() => AppConfig.FromEnvironment(Env((key, value))));
+        Assert.Contains(key, e.Message);
+    }
 }

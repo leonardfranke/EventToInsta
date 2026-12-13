@@ -22,7 +22,7 @@ Heute erzeugt das Tool nur Vorschaubilder für Heimspiele. Der Upload ist durch 
   - Ergebnis Herren: ein Bild pro Spiel
   - Ergebnis Jugend: Heim und Auswärts gemeinsam, bei vielen Spielen auf mehrere Bilder verteilt
 - Vollautomatischer Betrieb als Google Cloud Function, ausgelöst durch Cloud Scheduler
-- Funktionierender Upload als Instagram-Story über upload-post.com
+- Funktionierender Upload als Instagram-Story über upload-post.com oder (seit 13.12.2026, `PUBLISHER=instagram`) direkt über die Instagram-API, siehe `docs/deploy.md`
 - Kein doppeltes Posten
 - Ein klar getrennter, testbarer Codeaufbau: Daten laden → auswählen → zeichnen → veröffentlichen
 - Ein lokaler Modus, der nur Bilder erzeugt, mit echten Daten oder mit Beispieldaten
