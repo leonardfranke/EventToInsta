@@ -17,11 +17,62 @@ env:
   SECRET_NAME: instagram-access-token
   MEDIA_BUCKET: eventtoinsta-media-eventtoinsta
   RUNTIME_SA: eventtoinsta-runtime@eventtoinsta.iam.gserviceaccount.com
+  SETUP_SA: eventtoinsta-setup@eventtoinsta.iam.gserviceaccount.com
   DEPLOYER_SA: eventtoinsta-deployer@eventtoinsta.iam.gserviceaccount.com
   WIF_PROVIDER: projects/438337701991/locations/global/workloadIdentityPools/github/providers/github-eventtoinsta
 
 jobs:
+  # Legt Bilder-Bucket und Secret an, falls sie fehlen, und setzt ihre Rechte. Beliebig oft wiederholbar.
+  # Eigener Service-Account, damit der Deploy-Job diese Rechte nicht hat. Anmelden kann er sich nur auf main;
+  # von anderen Branches wird der Job übersprungen und direkt deployt.
+  setup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # OIDC-Token für Workload Identity Federation
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.SETUP_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Bilder-Bucket
+        run: |
+          BUCKET="gs://$MEDIA_BUCKET"
+          if gcloud storage buckets describe "$BUCKET" --project="$PROJECT_ID" --format='value(name)' >/dev/null 2>&1; then
+            echo "$BUCKET ist schon da."
+          else
+            gcloud storage buckets create "$BUCKET" --project="$PROJECT_ID" --location="$REGION" --uniform-bucket-level-access
+          fi
+          # Liegengebliebene Bilder nach einem Tag löschen.
+          echo '{"rule":[{"action":{"type":"Delete"},"condition":{"age":1}}]}' > "$RUNNER_TEMP/lifecycle.json"
+          gcloud storage buckets update "$BUCKET" --lifecycle-file="$RUNNER_TEMP/lifecycle.json"
+          # Öffentlich: einzelne Bilder lesen, aber nicht auflisten.
+          gcloud storage buckets add-iam-policy-binding "$BUCKET" \
+            --member=allUsers --role=roles/storage.legacyObjectReader >/dev/null
+          gcloud storage buckets add-iam-policy-binding "$BUCKET" \
+            --member="serviceAccount:$RUNTIME_SA" --role=roles/storage.objectAdmin >/dev/null
+
+      - name: Secret für den Instagram-Token
+        run: |
+          if gcloud secrets describe "$SECRET_NAME" --project="$PROJECT_ID" --format='value(name)' >/dev/null 2>&1; then
+            echo "$SECRET_NAME ist schon da."
+          else
+            gcloud secrets create "$SECRET_NAME" --project="$PROJECT_ID" --replication-policy=automatic --quiet
+          fi
+          grant() {
+            gcloud secrets add-iam-policy-binding "$SECRET_NAME" --project="$PROJECT_ID" \
+              --member="serviceAccount:$1" --role="$2" --quiet >/dev/null
+          }
+          grant "$RUNTIME_SA" roles/secretmanager.secretAccessor
+          grant "$DEPLOYER_SA" roles/secretmanager.secretAccessor
+          grant "$DEPLOYER_SA" roles/secretmanager.secretVersionAdder
+
   deploy:
+    needs: setup
+    if: ${{ !cancelled() && (needs.setup.result == 'success' || needs.setup.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

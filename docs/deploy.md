@@ -18,6 +18,7 @@ Alle Befehle laufen im Wurzelverzeichnis des Repositorys (dort liegt der Ordner 
 | `<RUNTIME_SA>`     | Service-Account, unter dem die Function läuft (siehe unten)                                   |
 | `<DEPLOYER_SA>`    | Service-Account des GitHub-Workflows, `eventtoinsta-deployer@<PROJECT_ID>.iam.gserviceaccount.com` |
 | `<MEDIA_BUCKET>`   | Öffentlicher Bucket für Bilder, im Workflow `eventtoinsta-media-eventtoinsta` |
+| `<SETUP_SA>`       | Service-Account des Workflow-Jobs `setup`, `eventtoinsta-setup@<PROJECT_ID>.iam.gserviceaccount.com` |
 | `<INVOKER_SA>`     | Service-Account, mit dem Cloud Scheduler die Function aufruft                                 |
 | `<FUNCTION_URL>`   | URL der Function, ohne Query (siehe Schritt 5)                                                |
 
@@ -74,9 +75,9 @@ gcloud storage buckets create gs://<BUCKET> --location=europe-west3
 
 ## 2. Instagram-Token als Secret ablegen
 
-Den Token erzeugen: siehe [Meta einrichten](#meta-einrichten-einmalig-von-hand). Das Secret wird leer angelegt, den
-Wert schreibt der Workflow beim Deploy (siehe unten). Die Function braucht Lesezugriff (vor dem Deploy, sonst
-startet die Revision nicht), der Workflow zusätzlich das Recht, neue Versionen anzulegen:
+Den Token erzeugen: siehe [Meta einrichten](#meta-einrichten-einmalig-von-hand). Das Secret legt der Workflow auf
+`main` selbst an (Job `setup`, siehe [Deploy per GitHub Action](#deploy-per-github-action)) und schreibt beim Deploy
+den Wert hinein. Ohne Workflow von Hand:
 
 ```sh
 gcloud secrets create <SECRET_NAME> --replication-policy=automatic
@@ -88,7 +89,7 @@ gcloud secrets add-iam-policy-binding <SECRET_NAME> \
   --member=serviceAccount:<DEPLOYER_SA> --role=roles/secretmanager.secretAccessor
 ```
 
-Ohne Workflow den Wert von Hand hinterlegen: `gcloud secrets versions add <SECRET_NAME> --data-file=<DATEI_MIT_TOKEN>`.
+Den Wert hinterlegen: `gcloud secrets versions add <SECRET_NAME> --data-file=<DATEI_MIT_TOKEN>`.
 
 ## 3. Function deployen
 
@@ -114,6 +115,35 @@ Den Token pflegt man nur in GitHub, als Repo-Secret `INSTAGRAM_ACCESS_TOKEN`, di
 `INSTAGRAM_USER_ID`. Fehlt eines davon, bricht der Workflow ab. Vor dem Deploy schreibt er den Token als neue
 Version in `instagram-access-token` (Secret Manager), aber nur, wenn er sich geändert hat. Die Function liest ihn
 wie oben über `--set-secrets`, nie im Klartext.
+
+Auf `main` läuft vorher der Job `setup`. Er legt den Bilder-Bucket und das Secret an, falls sie fehlen, und setzt
+Löschregel und Zugriffsrechte; er lässt sich beliebig oft wiederholen. Von anderen Branches wird er übersprungen.
+Er nutzt einen eigenen Service-Account, damit der Deploy-Job diese Rechte nicht hat:
+
+- Rolle `eventtoinstaSetupCreate` (`storage.buckets.create`, `secretmanager.secrets.create`) im Projekt
+- Rolle `eventtoinstaSetupManage` (`get`, `getIamPolicy`, `setIamPolicy` für Buckets und Secrets, dazu
+  `storage.buckets.update`), per IAM-Bedingung nur für `<MEDIA_BUCKET>` und `<SECRET_NAME>`
+- Anmeldung nur von `main`
+
+So wurde er angelegt (einmalig):
+
+```sh
+gcloud iam service-accounts create eventtoinsta-setup --display-name="EventToInsta GitHub Setup"
+gcloud iam roles create eventtoinstaSetupCreate --project=<PROJECT_ID> --stage=GA \
+  --permissions=storage.buckets.create,secretmanager.secrets.create
+gcloud iam roles create eventtoinstaSetupManage --project=<PROJECT_ID> --stage=GA \
+  --permissions=storage.buckets.get,storage.buckets.update,storage.buckets.getIamPolicy,storage.buckets.setIamPolicy,secretmanager.secrets.get,secretmanager.secrets.getIamPolicy,secretmanager.secrets.setIamPolicy
+cat > condition.yaml <<'EOF'
+title: nur-instagram-ressourcen
+expression: resource.name == "projects/_/buckets/<MEDIA_BUCKET>" || resource.name == "projects/<PROJECT_NUMBER>/secrets/<SECRET_NAME>"
+EOF
+gcloud projects add-iam-policy-binding <PROJECT_ID> --member=serviceAccount:<SETUP_SA> \
+  --role=projects/<PROJECT_ID>/roles/eventtoinstaSetupCreate --condition=None
+gcloud projects add-iam-policy-binding <PROJECT_ID> --member=serviceAccount:<SETUP_SA> \
+  --role=projects/<PROJECT_ID>/roles/eventtoinstaSetupManage --condition-from-file=condition.yaml
+gcloud iam service-accounts add-iam-policy-binding <SETUP_SA> --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github/attribute.ref/refs/heads/main"
+```
 
 Die Anmeldung läuft schlüssellos über Workload Identity Federation (Pool `github`, Provider
 `github-eventtoinsta`, nur für das Repo `leonardfranke/EventToInsta`). Dabei übernimmt der Workflow den
@@ -241,6 +271,7 @@ System-Users (läuft nicht ab) entfällt die Verlängerung.
 Instagram lädt das Bild selbst über eine öffentliche HTTPS-URL. Dafür ein eigener Bucket, in dem nur jeweils
 für Sekunden ein Bild unter einem zufälligen Namen liegt. `legacyObjectReader` erlaubt das Lesen einzelner
 Objekte, aber kein Auflisten des Buckets. Die Lebenszyklus-Regel löscht liegengebliebene Bilder nach einem Tag.
+Das richtet der Workflow-Job `setup` ein. Von Hand:
 
 ```sh
 gcloud storage buckets create gs://<MEDIA_BUCKET> --location=europe-west3 --uniform-bucket-level-access
@@ -274,7 +305,8 @@ Meta begrenzt die Zahl der Veröffentlichungen je Konto und 24 Stunden (deutlich
 
 ## Erster sicherer Test
 
-1. Meta, beide Buckets und das Secret einrichten (siehe oben), Scheduler-Jobs pausieren, dann deployen.
+1. Meta, GitHub-Secret und GitHub-Variable einrichten (siehe oben), Scheduler-Jobs pausieren, dann den Workflow auf
+   `main` starten. Bilder-Bucket und Secret legt er selbst an.
 2. Möglichst zuerst mit einem eigenen Test-Business-Konto: dessen ID und Token als `INSTAGRAM_USER_ID` und
    `INSTAGRAM_ACCESS_TOKEN` hinterlegen. Achtung: Der Test schreibt in denselben Zustands-Bucket. Danach die
    Testeinträge aus `posted.json` und `instagram-published.json` entfernen, sonst fehlt der Beitrag auf dem Vereinskonto.
