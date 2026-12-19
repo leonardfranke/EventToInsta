@@ -367,3 +367,5 @@ FodyWeavers.xsd
 # Testläufe und lokaler Zustand
 Output/
 posted.json
+instagram-token.json
+instagram-published.json

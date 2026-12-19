@@ -4,7 +4,7 @@ using EventToInsta.Planning;
 namespace EventToInsta.Tests.Planning;
 
 /// <summary>
-/// Die Dateinamen sind Teil des Idempotency-Keys. Sie müssen deshalb von den Spielen des Teils abhängen,
+/// Die Dateinamen sind Teil des Ledger-Schlüssels. Sie müssen deshalb von den Spielen des Teils abhängen,
 /// nicht nur von der Position: Ändert sich die Liste zwischen Fehlschlag und Wiederholung, darf ein
 /// anderes Bild nie denselben Namen tragen.
 /// </summary>

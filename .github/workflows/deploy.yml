@@ -3,11 +3,6 @@ name: Deploy Cloud Function
 # Manuell starten: GitHub → Actions → "Deploy Cloud Function" → "Run workflow" (Branch wählbar).
 on:
   workflow_dispatch:
-    inputs:
-      upload_post_user:
-        description: "Profil bei upload-post.com (für Tests ein Test-Profil statt Dachse)"
-        required: true
-        default: Dachse
 
 # Nie zwei Deploys gleichzeitig.
 concurrency:
@@ -19,7 +14,8 @@ env:
   REGION: europe-west3
   FUNCTION: eventtoinsta
   STATE_BUCKET: eventtoinsta-state-eventtoinsta
-  SECRET_NAME: upload-post-api-key
+  SECRET_NAME: instagram-access-token
+  MEDIA_BUCKET: eventtoinsta-media-eventtoinsta
   RUNTIME_SA: eventtoinsta-runtime@eventtoinsta.iam.gserviceaccount.com
   DEPLOYER_SA: eventtoinsta-deployer@eventtoinsta.iam.gserviceaccount.com
   WIF_PROVIDER: projects/438337701991/locations/global/workloadIdentityPools/github/providers/github-eventtoinsta
@@ -47,31 +43,37 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
 
-      # Quelle des Keys ist das GitHub-Secret UPLOAD_POST_API_KEY. Die Function liest ihn aus Secret Manager.
-      # Eine neue Version entsteht nur, wenn sich der Key geändert hat.
-      - name: API-Key nach Secret Manager
+      # Quelle ist das GitHub-Secret INSTAGRAM_ACCESS_TOKEN. Die Function liest es aus Secret Manager.
+      # Eine neue Version entsteht nur, wenn es sich geändert hat. Der Token ist nur der Startwert;
+      # die Function verlängert ihn selbst (instagram-token.json im Bucket).
+      - name: Token nach Secret Manager
         env:
-          KEY: ${{ secrets.UPLOAD_POST_API_KEY }}
+          TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
         run: |
-          if [ -z "$KEY" ]; then
-            echo "::error::GitHub-Secret UPLOAD_POST_API_KEY fehlt oder ist leer."
+          if [ -z "$TOKEN" ]; then
+            echo "::error::GitHub-Secret INSTAGRAM_ACCESS_TOKEN fehlt oder ist leer."
             exit 1
           fi
           current="$(gcloud secrets versions access latest --secret="$SECRET_NAME" --project="$PROJECT_ID" 2>/dev/null || true)"
-          if [ "$current" = "$KEY" ]; then
-            echo "Key unverändert, keine neue Version."
+          if [ "$current" = "$TOKEN" ]; then
+            echo "$SECRET_NAME unverändert, keine neue Version."
           else
-            printf '%s' "$KEY" | gcloud secrets versions add "$SECRET_NAME" --project="$PROJECT_ID" --data-file=- --quiet
+            printf '%s' "$TOKEN" | gcloud secrets versions add "$SECRET_NAME" --project="$PROJECT_ID" --data-file=- --quiet
             echo "Neue Version von $SECRET_NAME angelegt."
           fi
 
       - name: Deploy
         env:
-          UPLOAD_POST_USER: ${{ inputs.upload_post_user }}
+          INSTAGRAM_USER_ID: ${{ vars.INSTAGRAM_USER_ID }}
         run: |
+          if [ -z "$INSTAGRAM_USER_ID" ]; then
+            echo "::error::GitHub-Variable INSTAGRAM_USER_ID fehlt."
+            exit 1
+          fi
+          # --set-env-vars/--set-secrets ersetzen alle bisherigen Werte.
           gcloud functions deploy "$FUNCTION" --gen2 --runtime=dotnet10 --region="$REGION" --project="$PROJECT_ID" \
             --source=EventToInsta --entry-point=EventToInsta.CloudFunction --trigger-http --no-allow-unauthenticated \
             --memory=512Mi --timeout=1800s --service-account="$RUNTIME_SA" \
-            --set-env-vars="STATE_BUCKET=$STATE_BUCKET,UPLOAD_POST_USER=$UPLOAD_POST_USER" \
-            --set-secrets="UPLOAD_POST_API_KEY=$SECRET_NAME:latest" \
+            --set-env-vars="STATE_BUCKET=$STATE_BUCKET,INSTAGRAM_USER_ID=$INSTAGRAM_USER_ID,MEDIA_BUCKET=$MEDIA_BUCKET" \
+            --set-secrets="INSTAGRAM_ACCESS_TOKEN=$SECRET_NAME:latest" \
             --quiet

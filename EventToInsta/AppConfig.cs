@@ -4,13 +4,11 @@ namespace EventToInsta;
 
 public record AppConfig(
     int ClubId,
-    string? UploadPostApiKey,
-    string UploadPostUser,
     string? StateBucket,
-    IReadOnlyDictionary<string, string> Sponsors)
+    IReadOnlyDictionary<string, string> Sponsors,
+    InstagramConfig Instagram)
 {
     public const int DefaultClubId = 621;
-    public const string DefaultUploadPostUser = "Dachse";
     public const string DefaultSponsors = "U8=Böhnke.png;U10=Böhnke.png;U12=Alupor.png;U14=Alupor.png;U16 1=Stockmeyer.webp;U16 2=Hilgo.png;U18=Böhnke.png;U20=Böhnke.png";
 
     /// <summary>Liest die Umgebungsvariablen; leere Werte gelten als nicht gesetzt.</summary>
@@ -23,12 +21,20 @@ public record AppConfig(
         if (clubIdText is not null && !int.TryParse(clubIdText, NumberStyles.None, CultureInfo.InvariantCulture, out clubId))
             throw new ArgumentException($"CLUB_ID ist keine gültige Zahl: \"{clubIdText}\"");
 
+        var host = Get("INSTAGRAM_API_HOST") ?? Publishing.Instagram.InstagramApiOptions.InstagramLoginHost;
+        if (host is not (Publishing.Instagram.InstagramApiOptions.InstagramLoginHost or Publishing.Instagram.InstagramApiOptions.FacebookLoginHost))
+            throw new ArgumentException($"INSTAGRAM_API_HOST ungültig: \"{host}\"");
+
         return new AppConfig(
             clubId,
-            Get("UPLOAD_POST_API_KEY"),
-            Get("UPLOAD_POST_USER") ?? DefaultUploadPostUser,
             Get("STATE_BUCKET"),
-            ParseSponsors(Get("SPONSORS") ?? DefaultSponsors));
+            ParseSponsors(Get("SPONSORS") ?? DefaultSponsors),
+            new InstagramConfig(
+                Get("INSTAGRAM_USER_ID"),
+                Get("INSTAGRAM_ACCESS_TOKEN"),
+                Get("MEDIA_BUCKET"),
+                host,
+                Get("INSTAGRAM_API_VERSION") ?? Publishing.Instagram.InstagramApiOptions.DefaultVersion));
     }
 
     /// <summary>
@@ -48,3 +54,6 @@ public record AppConfig(
         return result;
     }
 }
+
+/// <summary>Zugang zur Instagram-API; geprüft wird erst beim Aufbau des Laufs.</summary>
+public record InstagramConfig(string? UserId, string? AccessToken, string? MediaBucket, string ApiHost, string ApiVersion);

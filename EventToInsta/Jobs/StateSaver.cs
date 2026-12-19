@@ -4,7 +4,7 @@ namespace EventToInsta.Jobs;
 
 /// <summary>
 /// Der Beitrag ist online, aber <c>posted.json</c> wurde nicht geschrieben. Ein erneuter Lauf würde ihn
-/// doppelt posten (sofern der Idempotency-Key nicht mehr greift), deshalb eine eigene, auffällige Meldung.
+/// doppelt posten (sofern nicht das Ledger <c>instagram-published.json</c> greift), deshalb eine eigene, auffällige Meldung.
 /// </summary>
 public sealed class StateNotSavedException(string key, Exception inner)
     : Exception($"{StateSaver.NotSavedMessage(key)}: {inner.Message}", inner)
