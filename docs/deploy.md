@@ -2,7 +2,8 @@
 
 EventToInsta läuft als Google Cloud Function (2. Generation, Runtime `dotnet10`) in der Region
 `europe-west3`. Cloud Scheduler ruft die Function per HTTP auf, `?job=preview` oder `?job=results`.
-Der Zustand (`posted.json`) liegt in einem Cloud-Storage-Bucket.
+Der Zustand (`posted.json`) liegt in einem Cloud-Storage-Bucket. Die Stories veröffentlicht die Function
+direkt über die Instagram-API, siehe [Instagram-API](#instagram-api).
 
 Alle Befehle laufen im Wurzelverzeichnis des Repositorys (dort liegt der Ordner `EventToInsta/`).
 
@@ -13,16 +14,16 @@ Alle Befehle laufen im Wurzelverzeichnis des Repositorys (dort liegt der Ordner 
 | `<PROJECT_ID>`     | ID des Google-Cloud-Projekts                                                                  |
 | `<PROJECT_NUMBER>` | Projektnummer (`gcloud projects describe <PROJECT_ID> --format='value(projectNumber)'`)       |
 | `<BUCKET>`         | Name des Buckets für den Zustand, z. B. `eventtoinsta-state-<PROJECT_ID>`                    |
-| `<SECRET_NAME>`    | Name des Secrets mit dem API-Key von upload-post.com, z. B. `upload-post-api-key`            |
+| `<SECRET_NAME>`    | Name des Secrets mit dem Instagram-Token, im Workflow `instagram-access-token`                |
 | `<RUNTIME_SA>`     | Service-Account, unter dem die Function läuft (siehe unten)                                   |
 | `<DEPLOYER_SA>`    | Service-Account des GitHub-Workflows, `eventtoinsta-deployer@<PROJECT_ID>.iam.gserviceaccount.com` |
-| `<MEDIA_BUCKET>`   | Nur bei `PUBLISHER=instagram`: öffentlicher Bucket für Bilder, im Workflow `eventtoinsta-media-eventtoinsta` |
+| `<MEDIA_BUCKET>`   | Öffentlicher Bucket für Bilder, im Workflow `eventtoinsta-media-eventtoinsta` |
 | `<INVOKER_SA>`     | Service-Account, mit dem Cloud Scheduler die Function aufruft                                 |
 | `<FUNCTION_URL>`   | URL der Function, ohne Query (siehe Schritt 5)                                                |
 
-Empfohlen ist ein eigener Laufzeit-Service-Account nur für diese Function, der genau zwei Rechte bekommt:
+Empfohlen ist ein eigener Laufzeit-Service-Account nur für diese Function, der nur diese Rechte bekommt:
 `roles/secretmanager.secretAccessor` auf dem Secret (Schritt 2) und `roles/storage.objectAdmin` auf dem
-Bucket (Schritt 4). Ohne `--service-account` liefe die Function unter dem Compute-Standardkonto
+Zustands-Bucket (Schritt 4) und dem Bucket für die Bilder (siehe [Instagram-API](#instagram-api)). Ohne `--service-account` liefe die Function unter dem Compute-Standardkonto
 (`<PROJECT_NUMBER>-compute@developer.gserviceaccount.com`), das in vielen Projekten weitreichende Rechte hat.
 
 ```sh
@@ -50,17 +51,20 @@ gcloud services enable cloudfunctions.googleapis.com run.googleapis.com cloudbui
 | Variable              | Wert in der Cloud                     | Hinweis                                                    |
 |-----------------------|---------------------------------------|------------------------------------------------------------|
 | `STATE_BUCKET`        | `<BUCKET>`                            | Pflicht. Fehlt er, antwortet die Function mit 500.         |
-| `UPLOAD_POST_USER`    | `Dachse`                              | Profil bei upload-post.com. Für Tests ein Test-Profil.     |
-| `UPLOAD_POST_API_KEY` | aus Secret Manager (`<SECRET_NAME>`)  | Nie als Klartext in `--set-env-vars`.                      |
-| `PUBLISHER`           | `upload-post` (Standard) oder `instagram` | Weg zu Instagram, siehe [Direkt über die Instagram-API](#direkt-über-die-instagram-api). |
+| `INSTAGRAM_USER_ID`   | ID des Instagram-Kontos               | Pflicht. Nicht geheim; im Workflow die GitHub-Variable `INSTAGRAM_USER_ID`. |
+| `INSTAGRAM_ACCESS_TOKEN` | aus Secret Manager (`<SECRET_NAME>`) | Pflicht. Nie als Klartext in `--set-env-vars`. Nur der Startwert, siehe [Token](#token). |
+| `MEDIA_BUCKET`        | `<MEDIA_BUCKET>`                      | Pflicht. Öffentlich lesbar, nur für kurzlebige Bilder. Nie der Zustands-Bucket. |
+| `INSTAGRAM_API_HOST`  | nicht gesetzt                         | Standard `graph.instagram.com` (Instagram-Login). `graph.facebook.com` für Facebook-Login mit verknüpfter Seite. |
+| `INSTAGRAM_API_VERSION` | nicht gesetzt                       | Standard `v25.0`.                                          |
 | `CLUB_ID`, `SPONSORS` | nicht gesetzt                          | Defaults: `621`, `U8=Böhnke.png;U10=Böhnke.png;U12=Alupor.png;U14=Alupor.png;U16 1=Stockmeyer.webp;U16 2=Hilgo.png;U18=Böhnke.png;U20=Böhnke.png` |
 
 Bei mehreren Mannschaften einer Altersklasse bekommt jede ihren eigenen Sponsor über `U16 1=…;U16 2=…`.
 Ein Eintrag nur mit der Altersklasse (`U16=…`) gilt für jede Mannschaft ohne eigenen Eintrag. Die Nummer kommt aus dem
 Teamnamen bei basketball-bund.net („SV Bad Laer II“ ist 2, die Mannschaft ohne Zusatz ist 1).
 
-> **Umbenennung:** Die alte Umgebungsvariable `upload_posts_api_key` ersetzt jetzt `UPLOAD_POST_API_KEY`.
-> Eine bestehende Function oder ein bestehendes Secret-Mapping mit dem alten Namen wird nicht mehr gelesen.
+> **upload-post.com** wird nicht mehr verwendet. `UPLOAD_POST_API_KEY`, `UPLOAD_POST_USER` und `PUBLISHER` liest
+> die Function nicht mehr. Nach dem ersten erfolgreichen Lauf über die Instagram-API können das GitHub-Secret
+> `UPLOAD_POST_API_KEY` und das Secret `upload-post-api-key` in Secret Manager gelöscht werden.
 
 ## 1. Bucket anlegen
 
@@ -68,24 +72,23 @@ Teamnamen bei basketball-bund.net („SV Bad Laer II“ ist 2, die Mannschaft oh
 gcloud storage buckets create gs://<BUCKET> --location=europe-west3
 ```
 
-## 2. API-Key als Secret ablegen
+## 2. Instagram-Token als Secret ablegen
+
+Den Token erzeugen: siehe [Meta einrichten](#meta-einrichten-einmalig-von-hand). Das Secret wird leer angelegt, den
+Wert schreibt der Workflow beim Deploy (siehe unten). Die Function braucht Lesezugriff (vor dem Deploy, sonst
+startet die Revision nicht), der Workflow zusätzlich das Recht, neue Versionen anzulegen:
 
 ```sh
-# Key nicht in die Shell-History schreiben: z. B. aus einer Datei lesen und die Datei danach löschen.
-gcloud secrets create <SECRET_NAME> --replication-policy=automatic --data-file=<DATEI_MIT_KEY>
-# oder interaktiv:  printf '%s' "$KEY" | gcloud secrets create <SECRET_NAME> --replication-policy=automatic --data-file=-
-```
-
-Der Service-Account der Function braucht Lesezugriff auf das Secret (vor dem Deploy, sonst startet die
-Revision nicht):
-
-```sh
+gcloud secrets create <SECRET_NAME> --replication-policy=automatic
 gcloud secrets add-iam-policy-binding <SECRET_NAME> \
   --member=serviceAccount:<RUNTIME_SA> --role=roles/secretmanager.secretAccessor
+gcloud secrets add-iam-policy-binding <SECRET_NAME> \
+  --member=serviceAccount:<DEPLOYER_SA> --role=roles/secretmanager.secretVersionAdder
+gcloud secrets add-iam-policy-binding <SECRET_NAME> \
+  --member=serviceAccount:<DEPLOYER_SA> --role=roles/secretmanager.secretAccessor
 ```
 
-Neuen Key hinterlegen: `gcloud secrets versions add <SECRET_NAME> --data-file=<DATEI_MIT_KEY>`.
-Wegen `:latest` greift er beim nächsten Kaltstart, sofort mit einem erneuten Deploy.
+Ohne Workflow den Wert von Hand hinterlegen: `gcloud secrets versions add <SECRET_NAME> --data-file=<DATEI_MIT_TOKEN>`.
 
 ## 3. Function deployen
 
@@ -93,8 +96,8 @@ Wegen `:latest` greift er beim nächsten Kaltstart, sofort mit einem erneuten De
 gcloud functions deploy eventtoinsta --gen2 --runtime=dotnet10 --region=europe-west3 \
   --source=EventToInsta --entry-point=EventToInsta.CloudFunction --trigger-http --no-allow-unauthenticated \
   --memory=512Mi --timeout=1800s --service-account=<RUNTIME_SA> \
-  --set-env-vars=STATE_BUCKET=<BUCKET>,UPLOAD_POST_USER=Dachse \
-  --set-secrets=UPLOAD_POST_API_KEY=<SECRET_NAME>:latest
+  --set-env-vars=STATE_BUCKET=<BUCKET>,INSTAGRAM_USER_ID=<USER_ID>,MEDIA_BUCKET=<MEDIA_BUCKET> \
+  --set-secrets=INSTAGRAM_ACCESS_TOKEN=<SECRET_NAME>:latest
 ```
 
 Zum Build: Der Buildpack führt `dotnet publish` im Ordner `EventToInsta/` aus. `Images/**` und `Assets/**`
@@ -105,13 +108,12 @@ Zum Build: Der Buildpack führt `dotnet publish` im Ordner `EventToInsta/` aus. 
 ### Deploy per GitHub Action
 
 Statt Schritt 3 von Hand: `.github/workflows/deploy.yml` (GitHub → Actions → „Deploy Cloud Function“ →
-„Run workflow“). Der Workflow lässt die Tests laufen und führt dann denselben `deploy`-Befehl aus. Das
-Profil bei upload-post.com ist ein Eingabefeld (Standard `Dachse`).
+„Run workflow“). Der Workflow lässt die Tests laufen und führt dann denselben `deploy`-Befehl aus.
 
-Den API-Key pflegt man nur in GitHub, als Repo-Secret `UPLOAD_POST_API_KEY`. Vor dem Deploy schreibt
-der Workflow den Key als neue Version in `upload-post-api-key` (Secret Manager), aber nur, wenn er sich
-geändert hat. Die Function liest den Key wie oben über `--set-secrets`, nie im Klartext. Neuer Key:
-GitHub-Secret ändern und den Workflow neu starten.
+Den Token pflegt man nur in GitHub, als Repo-Secret `INSTAGRAM_ACCESS_TOKEN`, die Konto-ID als Variable
+`INSTAGRAM_USER_ID`. Fehlt eines davon, bricht der Workflow ab. Vor dem Deploy schreibt er den Token als neue
+Version in `instagram-access-token` (Secret Manager), aber nur, wenn er sich geändert hat. Die Function liest ihn
+wie oben über `--set-secrets`, nie im Klartext.
 
 Die Anmeldung läuft schlüssellos über Workload Identity Federation (Pool `github`, Provider
 `github-eventtoinsta`, nur für das Repo `leonardfranke/EventToInsta`). Dabei übernimmt der Workflow den
@@ -148,8 +150,8 @@ gcloud functions describe eventtoinsta --gen2 --region=europe-west3 --format='va
 
 ## 6. Scheduler-Jobs
 
-Beide Jobs ohne Wiederholungen (`--max-retry-attempts=0`). Doppelte Posts verhindern Zustand und
-`Idempotency-Key`. Was nach einem Fehlschlag passiert, hängt vom Job ab:
+Beide Jobs ohne Wiederholungen (`--max-retry-attempts=0`). Doppelte Posts verhindern der Zustand
+(`posted.json`) und das Ledger je Bild (`instagram-published.json`). Was nach einem Fehlschlag passiert, hängt vom Job ab:
 
 - **Ergebnisse:** Ein fehlgeschlagener Beitrag wird beim nächsten stündlichen Lauf nachgeholt.
 - **Vorschau:** Läuft nur donnerstags um 15:00. Ein Fehlschlag wird **nicht** automatisch nachgeholt, sondern
@@ -161,8 +163,8 @@ Beide Jobs ohne Wiederholungen (`--max-retry-attempts=0`). Doppelte Posts verhin
   (Ergebnisse: Job pausieren), sondern zuerst den Bucket-Fehler beheben und `posted.json` von Hand
   nachtragen (`previewWeek` bzw. `date`, `herrenMatchIds`, `jugendPosted` für den Tag).
 
-Das OIDC-Token braucht als Audience die URL **ohne** Query. Die Uploads laufen nacheinander mit je bis
-zu 120 s Timeout; deshalb Function-Timeout `1800s` (2. Generation erlaubt bei HTTP bis 3600 s) und
+Das OIDC-Token braucht als Audience die URL **ohne** Query. Die Bilder werden nacheinander
+veröffentlicht, jeder Aufruf mit bis zu 120 s Timeout; deshalb Function-Timeout `1800s` (2. Generation erlaubt bei HTTP bis 3600 s) und
 `--attempt-deadline=1800s` (Höchstwert bei Cloud Scheduler). Mit dem Standard von 180 s würde der
 Scheduler einen langen Lauf abbrechen.
 
@@ -197,26 +199,11 @@ gcloud storage cat gs://<BUCKET>/posted.json
 > **Achtung:** Jeder Aufruf mit `?job=preview` oder `?job=results` postet echt auf Instagram. Einen
 > Testlauf (`--dry-run`) gibt es nur in der CLI, nie in der Function.
 
-## Direkt über die Instagram-API
+## Instagram-API
 
-Statt über upload-post.com (kostenloses Kontingent nach wenigen Bildern aufgebraucht, jedes Bild ist ein
-Upload) kann die Function die Stories selbst über die Instagram-API veröffentlichen (`PUBLISHER=instagram`).
 Ablauf je Bild: Das JPEG wird kurz in einen öffentlich lesbaren Bucket gelegt, Instagram holt es dort ab
 (Container mit `media_type=STORIES`), die Function wartet auf den Status `FINISHED`, ruft `media_publish` auf
 und löscht das Bild wieder.
-
-### Variablen
-
-| Variable                 | Wert                                          | Hinweis                                                             |
-|--------------------------|-----------------------------------------------|---------------------------------------------------------------------|
-| `PUBLISHER`              | `instagram`                                   |                                                                     |
-| `INSTAGRAM_USER_ID`      | ID des Instagram-Kontos (siehe unten)          | Keine geheime Angabe; im Workflow die GitHub-Variable `INSTAGRAM_USER_ID`. |
-| `INSTAGRAM_ACCESS_TOKEN` | aus Secret Manager (`instagram-access-token`) | Langlebiger Token. Nur der Startwert, siehe *Token*.                |
-| `MEDIA_BUCKET`           | z. B. `eventtoinsta-media-<PROJECT_ID>`        | Öffentlich lesbar, nur für kurzlebige Bilder. Nie der Zustands-Bucket. |
-| `INSTAGRAM_API_HOST`     | nicht gesetzt                                 | Standard `graph.instagram.com` (Instagram-Login). `graph.facebook.com` für Facebook-Login mit verknüpfter Seite. |
-| `INSTAGRAM_API_VERSION`  | nicht gesetzt                                 | Standard `v25.0`.                                                   |
-
-`UPLOAD_POST_API_KEY` und `UPLOAD_POST_USER` werden dann nicht gebraucht. `STATE_BUCKET` bleibt Pflicht.
 
 ### Meta einrichten (einmalig, von Hand)
 
@@ -227,8 +214,8 @@ und löscht das Bild wieder.
 3. Unter *App-Rollen* das eigene Instagram-Konto als **Instagram-Tester** eintragen und die Einladung in der
    Instagram-App annehmen (Einstellungen → Apps und Websites → Tester-Einladungen). Für das eigene Konto ist
    damit keine App-Prüfung durch Meta nötig, die App kann im Entwicklungsmodus bleiben.
-4. In der API-Einrichtung beim Konto **Token generieren**, mit der Berechtigung
-   `instagram_business_content_publish`. Das ist ein langlebiger Token (60 Tage).
+4. In der API-Einrichtung beim Konto **Token generieren**, mit den Berechtigungen
+   `instagram_business_basic` (auch für die Verlängerung nötig) und `instagram_business_content_publish`. Das ist ein langlebiger Token (60 Tage).
 5. Die Konto-ID ermitteln:
    ```sh
    curl -s "https://graph.instagram.com/v25.0/me?fields=user_id,username&access_token=<TOKEN>"
@@ -241,10 +228,11 @@ und löscht das Bild wieder.
 
 Tokens aus Instagram-Login laufen nach 60 Tagen ab. Die Function verlängert ihn selbst: Der Token aus dem
 Secret ist nur der Startwert, der jeweils aktuelle liegt in `instagram-token.json` im Zustands-Bucket und wird
-spätestens alle 7 Tage über `refresh_access_token` erneuert (in der Datei steht neben dem aktuellen Token nur ein
-Fingerabdruck des Startwerts). Wird das Secret durch einen neuen Token ersetzt, gilt wieder dieser. Schlägt
-die Verlängerung fehl, steht im Log `Warnung: Instagram-Token nicht verlängert`; der bisherige Token gilt dann
-weiter. Läuft die Function länger als 60 Tage gar nicht, ist der Token verfallen: neuen Token erzeugen
+über `refresh_access_token` erneuert, sobald er älter als 7 Tage ist (in der Datei steht neben dem aktuellen Token
+nur ein Fingerabdruck des Startwerts). Das prüft jeder Lauf, auch wenn nichts zu posten ist, also auch in der
+Sommerpause. Wird das Secret durch einen neuen Token ersetzt, gilt wieder dieser. Schlägt die Verlängerung fehl,
+steht im Log `Warnung: Instagram-Token nicht verlängert`; der bisherige Token gilt dann weiter. Läuft die Function
+länger als 60 Tage gar nicht (z. B. Scheduler-Jobs pausiert), ist der Token verfallen: neuen Token erzeugen
 (Schritt 4) und neu deployen. Mit `INSTAGRAM_API_HOST=graph.facebook.com` und einem Token eines
 System-Users (läuft nicht ab) entfällt die Verlängerung.
 
@@ -267,69 +255,33 @@ gcloud storage buckets update gs://<MEDIA_BUCKET> --lifecycle-file=/tmp/lifecycl
 Falls die Organisation öffentliche Buckets sperrt (*Public access prevention*), muss das für diesen Bucket
 erlaubt werden.
 
-### Secret
-
-```sh
-gcloud secrets create instagram-access-token --replication-policy=automatic
-gcloud secrets add-iam-policy-binding instagram-access-token \
-  --member=serviceAccount:<RUNTIME_SA> --role=roles/secretmanager.secretAccessor
-gcloud secrets add-iam-policy-binding instagram-access-token \
-  --member=serviceAccount:<DEPLOYER_SA> --role=roles/secretmanager.secretVersionAdder
-gcloud secrets add-iam-policy-binding instagram-access-token \
-  --member=serviceAccount:<DEPLOYER_SA> --role=roles/secretmanager.secretAccessor
-```
-
-Danach im Workflow *Deploy Cloud Function* den Weg `instagram` wählen.
-
 ### Doppelte Posts und Wiederholungen
 
 Die Instagram-API kennt keinen Idempotency-Key. Stattdessen merkt sich die Function jedes veröffentlichte Bild in
-`instagram-published.json` im Zustands-Bucket (Schlüssel wie bisher der Idempotency-Key, Einträge 30 Tage).
+`instagram-published.json` im Zustands-Bucket (Schlüssel `<postKey>-<Bildname>`, Einträge 30 Tage).
 Schlägt bei einem mehrteiligen Jugend-Beitrag ein späteres Bild fehl, lädt die Wiederholung nur die fehlenden
-Bilder hoch. Kann dieser Eintrag nach dem Veröffentlichen nicht geschrieben werden, steht im Log wie beim
-Zustand `VERÖFFENTLICHT, Zustand NICHT gespeichert – <key> – nicht erneut auslösen`; dann den Schlüssel
-von Hand in `instagram-published.json` nachtragen. Eine Lücke bleibt: Bricht die Verbindung genau nach
-`media_publish` ab, bevor die Antwort ankommt, gilt das Bild als fehlgeschlagen und wird beim nächsten Lauf
-erneut gepostet.
+Bilder hoch. Kann der Eintrag nicht geschrieben werden, steht im Log `Warnung: <key> ist veröffentlicht, aber nicht
+in instagram-published.json vermerkt`; der Beitrag gilt trotzdem als gepostet und kommt in `posted.json`.
+
+Endet `media_publish` mit einem Fehler (Timeout, HTTP 5xx, Verbindungsabbruch), kann das Bild trotzdem online sein.
+Die Function fragt dann bis zu dreimal den Container-Status ab; bei `PUBLISHED` gilt das Bild als veröffentlicht.
+
+Zwei seltene Lücken bleiben, in denen ein Bild doppelt erscheinen kann: Die Function wird genau zwischen
+Veröffentlichen und Speichern beendet (oder auch die Statusabfrage scheitert), oder der Ledger-Eintrag fehlt und
+ein späteres Bild desselben Beitrags schlägt fehl.
 
 Meta begrenzt die Zahl der Veröffentlichungen je Konto und 24 Stunden (deutlich mehr, als EventToInsta braucht).
 
-### Erster Test
-
-Wie unter *Erster sicherer Test*, aber ohne Test-Profil: Am besten zuerst mit einem eigenen Test-Business-Konto
-als `INSTAGRAM_USER_ID`/Token deployen, `gcloud scheduler jobs run eventtoinsta-preview …` auslösen, Story und
-Log prüfen, dann auf das Vereinskonto umstellen.
-
-## Abnahmeprüfung upload-post.com (vor dem Aktivieren des Schedulers)
-
-Der Schutz vor Doppelposts bei Wiederholungen beruht auf dem `Idempotency-Key` (je Bild
-`<postKey>-<Bildname>`, z. B. `jugend-result-2026-11-22-jugend-result-2026-11-22-1-1a2b3c4d`). Zwei
-Eigenschaften von upload-post.com sind dafür **nicht dokumentiert** und müssen vor dem Fortsetzen der
-Scheduler-Jobs geklärt sein (Support fragen oder mit dem Test-Profil ausprobieren):
-
-1. **Aufbewahrungsdauer:** Wie lange merkt sich upload-post.com einen `Idempotency-Key`? Er muss
-   mindestens bis zum nächsten Wiederholungslauf halten (Ergebnisse: Stunden, Vorschau: bis zum
-   manuellen Neuauslösen, also unter Umständen Tage).
-2. **Fehlgeschlagener Job:** Was liefert ein erneuter Aufruf mit dem Key eines Jobs, der bei
-   upload-post.com **fehlgeschlagen** ist? Erwartet wird ein neuer Versuch. Liefert er stattdessen
-   die alte Fehlerantwort, wird das Bild nie gepostet; liefert er `success: true` ohne neuen Upload,
-   wird es fälschlich als gepostet verbucht.
-
-Sind die Antworten ungünstig (kurze Aufbewahrung, Fehler-Jobs werden nicht neu versucht), gilt der
-Ausweichweg: angenommene Teile eines Beitrags einzeln in `posted.json` speichern und bei einer
-Wiederholung nur die fehlenden Bilder hochladen, statt sich auf den Key zu verlassen. Das ist eine
-Code-Änderung und vor dem Aktivieren der Jobs umzusetzen.
-
 ## Erster sicherer Test
 
-1. Deployen, Scheduler-Jobs anlegen und sofort pausieren (siehe oben). Die Abnahmeprüfung
-   upload-post.com (oben) muss erledigt sein, bevor die Jobs fortgesetzt werden.
-2. Möglichst zuerst gegen ein Test-Profil von upload-post.com: den `deploy`-Befehl aus Schritt 3 mit
-   `UPLOAD_POST_USER=<TEST_PROFIL>` statt `Dachse` ausführen.
+1. Meta, beide Buckets und das Secret einrichten (siehe oben), Scheduler-Jobs pausieren, dann deployen.
+2. Möglichst zuerst mit einem eigenen Test-Business-Konto: dessen ID und Token als `INSTAGRAM_USER_ID` und
+   `INSTAGRAM_ACCESS_TOKEN` hinterlegen. Achtung: Der Test schreibt in denselben Zustands-Bucket. Danach die
+   Testeinträge aus `posted.json` und `instagram-published.json` entfernen, sonst fehlt der Beitrag auf dem Vereinskonto.
 3. Erst wenn der Auftraggeber bereit ist und zuschaut: `gcloud scheduler jobs run eventtoinsta-preview --location=europe-west3`.
 4. Logs und `posted.json` prüfen (Smoke-Check unten). Ein zweiter Lauf darf nichts doppelt posten
    („bereits gepostet, übersprungen“ im Log).
-5. `UPLOAD_POST_USER=Dachse` wieder setzen und die Jobs fortsetzen (`resume`).
+5. ID und Token des Vereinskontos hinterlegen, neu deployen und die Jobs fortsetzen (`resume`).
 
 ## Smoke-Check nach dem ersten Lauf (Linux, Zeitzone, ICU)
 
@@ -364,5 +316,5 @@ FUNCTION_TARGET=EventToInsta.CloudFunction PORT=8080 dotnet publish/EventToInsta
 curl "http://localhost:8080/?job="   # 400: fehlender Job
 ```
 
-Lokal nie mit `?job=preview|results` und echten upload-post-Zugangsdaten aufrufen. Ohne
+Lokal nie mit `?job=preview|results` und echten Instagram-Zugangsdaten aufrufen. Ohne
 `STATE_BUCKET` antwortet die Function mit 500, ohne etwas zu laden.

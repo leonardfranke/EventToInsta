@@ -1,11 +1,10 @@
 using System.Text.Json;
-using EventToInsta.Jobs;
 using EventToInsta.Rendering;
 
 namespace EventToInsta.Publishing.Instagram;
 
 /// <summary>
-/// Veröffentlicht Stories direkt über die Instagram-API (Content Publishing), ohne upload-post.com:
+/// Veröffentlicht Stories direkt über die Instagram-API (Content Publishing):
 /// Bild öffentlich bereitstellen → Container mit <c>media_type=STORIES</c> anlegen → warten, bis er fertig ist →
 /// <c>media_publish</c> → Bild wieder löschen. Je Bild ein eigener Ablauf; bereits veröffentlichte Bilder eines
 /// Beitrags (laut <see cref="PublishLedger"/>) werden bei einer Wiederholung übersprungen.
@@ -21,6 +20,9 @@ public sealed class InstagramPublisher(
 {
     public const int MaxStatusChecks = 20;
     public static readonly TimeSpan StatusInterval = TimeSpan.FromSeconds(3);
+    /// <summary>So oft wird nach einem unklaren <c>media_publish</c> gefragt, ob das Bild doch online ist.</summary>
+    public const int PublishedChecks = 3;
+    private const int LedgerAttempts = 3;
 
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
 
@@ -33,8 +35,7 @@ public sealed class InstagramPublisher(
         string? token = null;
         foreach (var image in post.Images)
         {
-            // Gleiche Identität wie der Idempotency-Key bei upload-post.com: Dateiname, nie Position.
-            var key = UploadPostPublisher.IdempotencyKey(post.Key, image);
+            var key = PublishLedger.KeyFor(post.Key, image);
             if (await ledger.ContainsAsync(key, ct))
             {
                 log($"Bereits auf Instagram, übersprungen: {key}");
@@ -48,8 +49,9 @@ public sealed class InstagramPublisher(
     }
 
     /// <summary>
-    /// Nach dem Veröffentlichen nie abbrechen und kurz wiederholen: Fehlt der Eintrag, würde eine Wiederholung
-    /// das Bild ein zweites Mal posten.
+    /// Nach dem Veröffentlichen nie abbrechen und kurz wiederholen. Scheitert das Speichern endgültig, ist das nur
+    /// eine Warnung: Der Beitrag muss trotzdem als veröffentlicht gelten, damit der Job <c>posted.json</c> schreibt
+    /// und der nächste Lauf ihn nicht doppelt postet. Der Eintrag bleibt im Speicher und geht mit dem nächsten mit.
     /// </summary>
     private async Task RecordAsync(string key)
     {
@@ -60,14 +62,15 @@ public sealed class InstagramPublisher(
                 await ledger.AddAsync(key, CancellationToken.None);
                 return;
             }
-            catch (Exception e) when (attempt < 3)
+            catch (Exception e) when (attempt < LedgerAttempts)
             {
-                log($"Ledger-Speichern fehlgeschlagen (Versuch {attempt}): {e.Message}");
+                log($"{PublishLedger.ObjectName} nicht gespeichert (Versuch {attempt}/{LedgerAttempts}): {e.Message}");
                 await _delay(TimeSpan.FromSeconds(2), CancellationToken.None);
             }
             catch (Exception e)
             {
-                throw new StateNotSavedException(key, e);
+                log($"Warnung: {key} ist veröffentlicht, aber nicht in {PublishLedger.ObjectName} vermerkt: {e.Message}");
+                return;
             }
         }
     }
@@ -80,7 +83,8 @@ public sealed class InstagramPublisher(
             var containerId = await PostAsync(image, $"{api.UserId}/media", token, ct,
                 ("image_url", hosted.Url.ToString()), ("media_type", "STORIES"));
             await WaitUntilFinishedAsync(image, containerId, token, ct);
-            await PostAsync(image, $"{api.UserId}/media_publish", token, ct, ("creation_id", containerId));
+            ct.ThrowIfCancellationRequested();
+            await PublishContainerAsync(image, containerId, token);
         }
         finally
         {
@@ -93,6 +97,43 @@ public sealed class InstagramPublisher(
                 log($"Warnung: Bild {hosted.ObjectName} nicht gelöscht: {e.Message}");
             }
         }
+    }
+
+    /// <summary>
+    /// Ab hier nicht mehr abbrechbar. Ein Fehler (Timeout, HTTP 5xx, Verbindungsabbruch) heißt nicht, dass das Bild
+    /// nicht online ist. Deshalb erst den Container fragen; nur wenn er nicht <c>PUBLISHED</c> ist, gilt es als Fehler.
+    /// </summary>
+    private async Task PublishContainerAsync(RenderedStory image, string containerId, string token)
+    {
+        try
+        {
+            await PostAsync(image, $"{api.UserId}/media_publish", token, CancellationToken.None, ("creation_id", containerId));
+        }
+        catch (UploadFailedException e)
+        {
+            log($"Veröffentlichen von {image.FileName} unklar, prüfe den Status: {e.Message}");
+            if (!await IsPublishedAsync(image, containerId, token)) throw;
+            log($"{image.FileName} ist trotz Fehlermeldung veröffentlicht.");
+        }
+    }
+
+    private async Task<bool> IsPublishedAsync(RenderedStory image, string containerId, string token)
+    {
+        for (var check = 1; check <= PublishedChecks; check++)
+        {
+            await _delay(StatusInterval, CancellationToken.None);
+            try
+            {
+                var status = await GetStatusAsync(image, containerId, token, CancellationToken.None);
+                log($"Container-Status von {image.FileName}: {status}");
+                if (status == "PUBLISHED") return true;
+            }
+            catch (UploadFailedException e)
+            {
+                log($"Statusabfrage fehlgeschlagen: {e.Message}");
+            }
+        }
+        return false;
     }
 
     private async Task WaitUntilFinishedAsync(RenderedStory image, string containerId, string token, CancellationToken ct)
@@ -151,6 +192,10 @@ public sealed class InstagramPublisher(
         {
             // Bewusst ohne URL: Sie kann das Token enthalten.
             throw new UploadFailedException($"Instagram-Aufruf für {image.FileName} fehlgeschlagen: {ex.HttpRequestError}", ex);
+        }
+        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new UploadFailedException($"Instagram-Aufruf für {image.FileName} fehlgeschlagen: Zeitüberschreitung", ex);
         }
     }
 

@@ -22,7 +22,7 @@ Heute erzeugt das Tool nur Vorschaubilder für Heimspiele. Der Upload ist durch 
   - Ergebnis Herren: ein Bild pro Spiel
   - Ergebnis Jugend: Heim und Auswärts gemeinsam, bei vielen Spielen auf mehrere Bilder verteilt
 - Vollautomatischer Betrieb als Google Cloud Function, ausgelöst durch Cloud Scheduler
-- Funktionierender Upload als Instagram-Story über upload-post.com oder (seit 13.12.2026, `PUBLISHER=instagram`) direkt über die Instagram-API, siehe `docs/deploy.md`
+- Funktionierender Upload als Instagram-Story direkt über die Instagram-API, siehe `docs/deploy.md` (bis Dezember 2026 über upload-post.com)
 - Kein doppeltes Posten
 - Ein klar getrennter, testbarer Codeaufbau: Daten laden → auswählen → zeichnen → veröffentlichen
 - Ein lokaler Modus, der nur Bilder erzeugt, mit echten Daten oder mit Beispieldaten
@@ -105,7 +105,7 @@ In einem Cloud-Storage-Bucket liegt die Datei `posted.json`. Lokal ist es eine D
 ### Weitere Regeln (teils vom Auftraggeber bestätigt, teils Entscheidungen des Umsetzungs-Teams)
 
 - **Erst alles zeichnen, dann hochladen** (bestätigt). Ein Lauf erzeugt zuerst alle Bilder. Erst wenn das ohne Fehler geklappt hat, wird hochgeladen.
-- **Ein Upload-Aufruf pro Beitrag.** Mehrteilige Jugend-Beiträge gehen in einem einzigen Aufruf an upload-post.com, als mehrere `photos[]`. Damit gilt alles oder nichts, und `jugendPosted` bleibt ein einzelner Wert. Ein Beitrag gilt als gepostet, wenn upload-post.com den Aufruf erfolgreich annimmt. Ob die Story danach auf Instagram erscheint, wird nicht geprüft. Kann upload-post.com mehrere Bilder bei Stories nicht in einem Aufruf annehmen, merkt sich der Zustand stattdessen die bereits hochgeladenen Teile.
+- **Ein Upload-Aufruf pro Beitrag** (überholt seit Dezember 2026: je Bild ein Ablauf über die Instagram-API, siehe `docs/deploy.md`). Mehrteilige Jugend-Beiträge gehen in einem einzigen Aufruf an upload-post.com, als mehrere `photos[]`. Damit gilt alles oder nichts, und `jugendPosted` bleibt ein einzelner Wert. Ein Beitrag gilt als gepostet, wenn upload-post.com den Aufruf erfolgreich annimmt. Ob die Story danach auf Instagram erscheint, wird nicht geprüft. Kann upload-post.com mehrere Bilder bei Stories nicht in einem Aufruf annehmen, merkt sich der Zustand stattdessen die bereits hochgeladenen Teile.
 - **Platzhalterzeiten:** Spiele mit Anpfiff vor 07:00 werden ignoriert, wie bisher (bestätigt). Grund: Es sind Spiele, für die noch keine Zeit gesetzt ist oder die möglicherweise ausfallen.
 - **Herren:** Es gibt genau eine Herrenmannschaft (`akName == "Senioren"`). Die Beschriftung „HERREN“ ist eindeutig (bestätigt).
 - **Vereinsinterne Spiele** gibt es laut Auftraggeber nicht. Tritt doch eins auf (beide `clubId == 621`), wird es mit einer Warnung im Log übersprungen.
@@ -164,7 +164,7 @@ Die folgende Aufteilung ist der Vorschlag. Namen und Details legt der Umsetzer f
 - **Auswahl:** reine Funktionen ohne Ein- und Ausgabe, also leicht testbar. Für die Vorschau gruppieren sie die Spiele zu Beiträgen. Für die Ergebnisse entscheiden sie anhand von Spielen, Uhrzeit und Zustand, was jetzt gepostet wird.
 - **Zeichnen:** je eine Vorlage pro Story-Typ (`HerrenPreviewStory`, `HerrenResultStory`, `JugendPreviewStory`, `JugendResultStory`). Dazu kommen gemeinsame Bausteine (Foto zuschneiden, Schrägschnitt, Karte, Text mit Kürzen, Logo oder Kürzel-Kreis) und ein zentrales `Theme` mit Farben, Schriften und Abständen.
 - **Ressourcen:** `AssetStore` für Fotos, Vereinslogo, Sponsoren und Schriften. Die Zuordnung von Sponsor zu Altersklasse liegt in der Konfiguration statt im Code.
-- **Veröffentlichen:** `IStoryPublisher` mit zwei Umsetzungen: `UploadPostPublisher` (upload-post.com) und `LocalFolderPublisher`, der nur Dateien schreibt.
+- **Veröffentlichen:** `IStoryPublisher` mit zwei Umsetzungen: `InstagramPublisher` (Instagram-API) und `LocalFolderPublisher`, der nur Dateien schreibt.
 - **Zustand:** `IPostedStateStore` mit zwei Umsetzungen: `GcsPostedStateStore` und `FilePostedStateStore`.
 - **Uhr:** `IClock` liefert „jetzt“ in Europe/Berlin, damit die Logik testbar bleibt.
 - **Einstieg:**
@@ -178,7 +178,7 @@ Die Werte kommen aus Umgebungsvariablen. Lokal ist zusätzlich eine `appsettings
 
 - `CLUB_ID` (621)
 - ~~`HOME_PLACE`~~: entfernt am 24.11.2026, weil die Jugend-Vorschau keinen Ort mehr zeigt.
-- `UPLOAD_POST_API_KEY` und `UPLOAD_POST_USER` („Dachse“)
+- `INSTAGRAM_USER_ID`, `INSTAGRAM_ACCESS_TOKEN` und `MEDIA_BUCKET`
 - `STATE_BUCKET` (Cloud Storage)
 - die Sponsor-Zuordnung zu den Altersklassen (heute U12 → Böhnke, U14 → Mann, U16 → Stockmeyer, U18 → Mittelstedt)
 

@@ -18,7 +18,7 @@ public static class CompositionRoot
     private static readonly TimeSpan UploadTimeout = TimeSpan.FromSeconds(120);
 
     /// <summary>
-    /// Prüft die Konfiguration sofort (z. B. fehlender API-Key) und liefert den Lauf. HTTP-Clients leben nur
+    /// Prüft die Konfiguration sofort (z. B. fehlender Token) und liefert den Lauf. HTTP-Clients leben nur
     /// für die Dauer eines Laufs, damit wiederholte Aufrufe der Cloud Function keine Verbindungen anhäufen.
     /// </summary>
     /// <param name="requireStateBucket">
@@ -33,11 +33,7 @@ public static class CompositionRoot
             throw new ArgumentException("--sample ist nur zusammen mit --dry-run erlaubt (Beispieldaten dürfen nie gepostet werden).");
         if (requireStateBucket && !opt.DryRun && cfg.StateBucket is null)
             throw new InvalidOperationException("STATE_BUCKET ist nicht gesetzt. Die Cloud Function braucht den Bucket für den Zustand.");
-        var useInstagram = cfg.Publisher == AppConfig.InstagramPublisher;
-        if (!opt.DryRun && !useInstagram && cfg.UploadPostApiKey is null)
-            throw new InvalidOperationException(
-                "UPLOAD_POST_API_KEY ist nicht gesetzt. Ohne --dry-run wird der API-Key von upload-post.com benötigt.");
-        if (!opt.DryRun && useInstagram)
+        if (!opt.DryRun)
             RequireInstagram(cfg.Instagram);
 
         Fonts.Register(Path.Combine(AppContext.BaseDirectory, "Assets", "Fonts"));
@@ -64,7 +60,7 @@ public static class CompositionRoot
             }
 
             // Lebt wie die HTTP-Clients genau einen Lauf; Dispose erst nach dem Job (inkl. Speichern des Zustands).
-            using var storage = !opt.DryRun && (cfg.StateBucket is not null || useInstagram) ? await StorageClient.CreateAsync() : null;
+            using var storage = opt.DryRun ? null : await StorageClient.CreateAsync();
             IPostedStateStore state = opt.DryRun ? new NullPostedStateStore()
                 : cfg.StateBucket is not null ? new GcsPostedStateStore(storage!, cfg.StateBucket)
                 : new FilePostedStateStore(StateFile);
@@ -76,23 +72,21 @@ public static class CompositionRoot
                 publisher = new LocalFolderPublisher(OutputDirectory);
                 log($"Testlauf: nichts wird hochgeladen, Bilder landen in {Path.GetFullPath(OutputDirectory)}");
             }
-            else if (useInstagram)
+            else
             {
-                var ig = cfg.Instagram!;
+                var ig = cfg.Instagram;
                 // Ledger und Token liegen beim Zustand: im Bucket oder lokal im Arbeitsordner.
                 IBlobStore stateBlobs = cfg.StateBucket is not null ? new GcsBlobStore(storage!, cfg.StateBucket) : new FileBlobStore(".");
                 var api = new InstagramApiOptions(ig.UserId!, ig.ApiHost, ig.ApiVersion);
                 var tokens = new InstagramTokenStore(stateBlobs, uploadHttp, () => DateTimeOffset.UtcNow, log);
+                // Bei jedem Lauf, auch wenn nichts zu posten ist: sonst liefe der Token in der Sommerpause ab.
+                await tokens.KeepFreshAsync(ig.AccessToken!, api.TokenRefreshable, ct);
                 publisher = new InstagramPublisher(
                     uploadHttp, api,
                     c => tokens.GetAsync(ig.AccessToken!, api.TokenRefreshable, c),
                     new BucketMediaHost(new GcsBlobStore(storage!, ig.MediaBucket!), ig.MediaBucket!),
                     new PublishLedger(stateBlobs, () => DateTimeOffset.UtcNow),
                     log);
-            }
-            else
-            {
-                publisher = new UploadPostPublisher(uploadHttp, cfg.UploadPostApiKey!, cfg.UploadPostUser);
             }
 
             var renderer = new StoryRenderer(new AssetStore(imagesDirectory, cfg.Sponsors, log), logos);
@@ -104,15 +98,15 @@ public static class CompositionRoot
         };
     }
 
-    private static void RequireInstagram(InstagramConfig? ig)
+    private static void RequireInstagram(InstagramConfig ig)
     {
         var missing = new List<string>();
-        if (ig?.UserId is null) missing.Add("INSTAGRAM_USER_ID");
-        if (ig?.AccessToken is null) missing.Add("INSTAGRAM_ACCESS_TOKEN");
-        if (ig?.MediaBucket is null) missing.Add("MEDIA_BUCKET");
+        if (ig.UserId is null) missing.Add("INSTAGRAM_USER_ID");
+        if (ig.AccessToken is null) missing.Add("INSTAGRAM_ACCESS_TOKEN");
+        if (ig.MediaBucket is null) missing.Add("MEDIA_BUCKET");
         if (missing.Count > 0)
             throw new InvalidOperationException(
-                $"PUBLISHER=instagram, aber {string.Join(", ", missing)} nicht gesetzt.");
+                $"Nicht gesetzt: {string.Join(", ", missing)}. Ohne --dry-run wird der Zugang zur Instagram-API benötigt.");
     }
 
     /// <summary>Nur Dateien, keine Unterordner: ein Testlauf zeigt genau die Bilder dieses Laufs.</summary>

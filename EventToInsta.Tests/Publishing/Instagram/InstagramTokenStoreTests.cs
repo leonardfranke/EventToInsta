@@ -80,6 +80,52 @@ public class InstagramTokenStoreTests
     }
 
     [Fact]
+    public async Task SaveFails_WarnsAndUsesRefreshedTokenWithoutSecondRefresh()
+    {
+        var store = new MemoryBlobStore { FailWrites = 1 };
+        var (tokens, graph, log) = Create(store, () => T0);
+
+        await tokens.KeepFreshAsync("seed", true);
+
+        Assert.Equal("fresh1", await tokens.GetAsync("seed", true));
+        Assert.Single(graph.Calls);
+        Assert.Contains(log, l => l.StartsWith("Warnung") && l.Contains(InstagramTokenStore.ObjectName));
+    }
+
+    [Fact]
+    public async Task KeepFresh_WithoutPosting_RefreshesOldToken()
+    {
+        var store = new MemoryBlobStore();
+        var now = T0;
+        await Create(store, () => now).Item1.KeepFreshAsync("seed", true);
+
+        now = T0 + InstagramTokenStore.RefreshAfter + TimeSpan.FromHours(1);
+        var (tokens, graph, _) = Create(store, () => now, _ => GraphFake.Json("""{"access_token":"fresh2"}"""));
+        await tokens.KeepFreshAsync("seed", true);
+
+        Assert.Single(graph.Calls);
+        Assert.Contains("fresh2", store.Text(InstagramTokenStore.ObjectName));
+    }
+
+    [Fact]
+    public async Task KeepFresh_StoreNotReadable_OnlyWarns()
+    {
+        var log = new List<string>();
+        var tokens = new InstagramTokenStore(new UnreadableStore(), new HttpClient(new GraphFake(_ => GraphFake.Json("{}"))), () => T0, log.Add);
+
+        await tokens.KeepFreshAsync("seed", true);
+
+        Assert.Contains(log, l => l.Contains("nicht geprüft"));
+    }
+
+    private sealed class UnreadableStore : IBlobStore
+    {
+        public Task<byte[]?> ReadAsync(string name, CancellationToken ct = default) => throw new IOException("Bucket nicht erreichbar");
+        public Task WriteAsync(string name, byte[] content, string contentType, CancellationToken ct = default) => Task.CompletedTask;
+        public Task DeleteAsync(string name, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    [Fact]
     public async Task RefreshFails_WarnsAndKeepsCurrentToken()
     {
         var store = new MemoryBlobStore();

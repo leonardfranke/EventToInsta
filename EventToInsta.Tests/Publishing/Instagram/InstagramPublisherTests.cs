@@ -1,5 +1,4 @@
 using System.Net;
-using EventToInsta.Jobs;
 using EventToInsta.Publishing;
 using EventToInsta.Publishing.Instagram;
 using EventToInsta.Rendering;
@@ -158,16 +157,108 @@ public class InstagramPublisherTests
     }
 
     [Fact]
-    public async Task Publish_LedgerNotSaved_ReportsPublishedButNotSaved()
+    public async Task Publish_LedgerNotSaved_WarnsAndCountsAsPublished()
     {
         var state = new MemoryBlobStore { FailWrites = 3 };
         var s = Create(state: state);
 
-        var e = await Assert.ThrowsAsync<StateNotSavedException>(
+        await s.Publisher.PublishAsync(new StoryPost("k", [new RenderedStory("a.jpg", JpegA)]));
+
+        Assert.Contains(s.Log, l => l.StartsWith("Warnung") && l.Contains("k-a"));
+        Assert.Single(s.Graph.Calls, c => c.Path.EndsWith("/media_publish"));
+    }
+
+    [Fact]
+    public async Task Publish_LedgerNotSavedForFirstImage_SecondSaveContainsBoth()
+    {
+        var state = new MemoryBlobStore { FailWrites = 3 };
+        var s = Create(state: state);
+
+        await s.Publisher.PublishAsync(Post("k"));
+
+        Assert.Contains("k-a", state.Text(PublishLedger.ObjectName));
+        Assert.Contains("k-b", state.Text(PublishLedger.ObjectName));
+    }
+
+    /// <summary>media_publish scheitert mit <paramref name="fail"/>; danach meldet der Container <paramref name="statusAfter"/>.</summary>
+    private static Func<Call, HttpResponseMessage> PublishFails(Func<HttpResponseMessage> fail, string statusAfter)
+    {
+        var happy = GraphFake.HappyPath();
+        var tried = false;
+        return call =>
+        {
+            if (call.Path.EndsWith("/media_publish"))
+            {
+                tried = true;
+                return fail();
+            }
+            return tried && call.Method == HttpMethod.Get ? GraphFake.Json($$"""{"status_code":"{{statusAfter}}"}""") : happy(call);
+        };
+    }
+
+    public static TheoryData<string> UnclearFailures => ["http502", "timeout", "connection"];
+
+    private static HttpResponseMessage Fail(string kind) => kind switch
+    {
+        "timeout" => throw new TaskCanceledException("timeout"),
+        "connection" => throw new HttpRequestException("weg"),
+        _ => GraphFake.Json("<html>Bad Gateway</html>", HttpStatusCode.BadGateway),
+    };
+
+    [Theory]
+    [MemberData(nameof(UnclearFailures))]
+    public async Task Publish_UnclearErrorButPublished_CountsAsPublished(string kind)
+    {
+        var s = Create(PublishFails(() => Fail(kind), "PUBLISHED"));
+
+        await s.Publisher.PublishAsync(new StoryPost("k", [new RenderedStory("a.jpg", JpegA)]));
+
+        Assert.Single(s.Graph.Calls, c => c.Path.EndsWith("/media_publish"));
+        Assert.Contains("k-a", s.State.Text(PublishLedger.ObjectName));
+    }
+
+    [Theory]
+    [MemberData(nameof(UnclearFailures))]
+    public async Task Publish_ErrorAndNotPublished_Fails(string kind)
+    {
+        var s = Create(PublishFails(() => Fail(kind), "FINISHED"));
+
+        await Assert.ThrowsAsync<UploadFailedException>(
             () => s.Publisher.PublishAsync(new StoryPost("k", [new RenderedStory("a.jpg", JpegA)])));
 
-        Assert.Equal("k-a", e.Key);
-        Assert.Single(s.Graph.Calls, c => c.Path.EndsWith("/media_publish"));
+        Assert.Equal(1 + InstagramPublisher.PublishedChecks, s.Graph.Calls.Count(c => c.Method == HttpMethod.Get));
+        Assert.False(s.State.Objects.ContainsKey(PublishLedger.ObjectName));
+        Assert.Empty(s.Media.Objects);
+    }
+
+    [Fact]
+    public async Task Publish_CancelledDuringMediaPublish_StillRecordsImage()
+    {
+        using var cts = new CancellationTokenSource();
+        var happy = GraphFake.HappyPath();
+        var s = Create(call =>
+        {
+            if (call.Path.EndsWith("/media_publish")) cts.Cancel();
+            return happy(call);
+        });
+
+        await s.Publisher.PublishAsync(new StoryPost("k", [new RenderedStory("a.jpg", JpegA)]), cts.Token);
+
+        Assert.Contains("k-a", s.State.Text(PublishLedger.ObjectName));
+    }
+
+    [Fact]
+    public async Task Publish_KeyFollowsImageIdentity_NotPosition()
+    {
+        // Wiederholungslauf mit geänderter Liste: ein neues Bild vorne darf nicht als das alte gelten.
+        var state = new MemoryBlobStore();
+        await Create(state: state).Publisher.PublishAsync(new StoryPost("k", [new RenderedStory("b.jpg", JpegB)]));
+
+        var s = Create(state: state);
+        await s.Publisher.PublishAsync(new StoryPost("k", [new RenderedStory("new.jpg", JpegA), new RenderedStory("b.jpg", JpegB)]));
+
+        var create = Assert.Single(s.Graph.Calls, c => c.Path.EndsWith("/media"));
+        Assert.EndsWith("-new.jpg", create.Form["image_url"]);
     }
 
     [Fact]

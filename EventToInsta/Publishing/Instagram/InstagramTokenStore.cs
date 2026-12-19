@@ -8,7 +8,7 @@ namespace EventToInsta.Publishing.Instagram;
 /// <summary>
 /// Langlebige Tokens aus „Instagram API mit Instagram-Login“ laufen nach 60 Tagen ab, lassen sich aber verlängern.
 /// Der Token aus der Konfiguration (Secret) ist nur der Startwert; der jeweils aktuelle liegt im Zustands-Bucket
-/// und wird spätestens alle <see cref="RefreshAfter"/> erneuert. Wird der Startwert ausgetauscht (neues Secret),
+/// und wird bei einem Lauf erneuert, sobald er älter als <see cref="RefreshAfter"/> ist. Wird der Startwert ausgetauscht (neues Secret),
 /// gilt wieder er. Tokens aus Facebook-Login (System-User) laufen nicht ab und werden nicht angefasst.
 /// </summary>
 public sealed class InstagramTokenStore(IBlobStore store, HttpClient http, Func<DateTimeOffset> utcNow, Action<string> log)
@@ -22,7 +22,29 @@ public sealed class InstagramTokenStore(IBlobStore store, HttpClient http, Func<
         [property: JsonPropertyName("accessToken")] string AccessToken,
         [property: JsonPropertyName("refreshedAt")] DateTimeOffset RefreshedAt);
 
-    public async Task<string> GetAsync(string seedToken, bool refreshable, CancellationToken ct = default)
+    private string? _current;
+
+    /// <summary>
+    /// Zu Beginn jedes Laufs, auch ohne Beitrag: In der Sommerpause wird sonst länger als 60 Tage nicht verlängert.
+    /// Fehler sind nur eine Warnung; wird wirklich gepostet, versucht es <see cref="GetAsync"/> erneut.
+    /// </summary>
+    public async Task KeepFreshAsync(string seedToken, bool refreshable, CancellationToken ct = default)
+    {
+        try
+        {
+            await GetAsync(seedToken, refreshable, ct);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            log($"Warnung: Instagram-Token nicht geprüft: {e.Message}");
+        }
+    }
+
+    /// <summary>Der aktuelle Token; je Instanz (ein Lauf) wird höchstens einmal geladen und verlängert.</summary>
+    public async Task<string> GetAsync(string seedToken, bool refreshable, CancellationToken ct = default) =>
+        _current ??= await LoadOrRefreshAsync(seedToken, refreshable, ct);
+
+    private async Task<string> LoadOrRefreshAsync(string seedToken, bool refreshable, CancellationToken ct)
     {
         if (!refreshable) return seedToken;
 
@@ -39,8 +61,16 @@ public sealed class InstagramTokenStore(IBlobStore store, HttpClient http, Func<
         if (refreshed is null) return token;
 
         var json = JsonSerializer.SerializeToUtf8Bytes(new Stored(seed, refreshed, utcNow()));
-        await store.WriteAsync(ObjectName, json, "application/json", ct);
-        log("Instagram-Token verlängert.");
+        try
+        {
+            await store.WriteAsync(ObjectName, json, "application/json", ct);
+            log("Instagram-Token verlängert.");
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            // Der neue Token gilt trotzdem; der nächste Lauf verlängert erneut.
+            log($"Warnung: Verlängerter Instagram-Token nicht in {ObjectName} gespeichert: {e.Message}");
+        }
         return refreshed;
     }
 

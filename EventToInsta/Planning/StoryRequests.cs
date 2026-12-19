@@ -5,7 +5,7 @@ using EventToInsta.Domain;
 namespace EventToInsta.Planning;
 
 /// <summary>
-/// Der Dateiname ist zugleich Teil des Idempotency-Keys beim Upload. Er hängt deshalb an der Identität
+/// Der Dateiname ist zugleich Teil des Schlüssels im Ledger der veröffentlichten Bilder. Er hängt deshalb an der Identität
 /// des Bildes (Spiel bzw. Spiele des Teils), nie nur an seiner Position in der Liste.
 /// </summary>
 public abstract record StoryRequest(string FileName)

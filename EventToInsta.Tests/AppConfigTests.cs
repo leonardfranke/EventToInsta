@@ -11,8 +11,6 @@ public class AppConfigTests
         var cfg = AppConfig.FromEnvironment(Env());
 
         Assert.Equal(621, cfg.ClubId);
-        Assert.Null(cfg.UploadPostApiKey);
-        Assert.Equal("Dachse", cfg.UploadPostUser);
         Assert.Null(cfg.StateBucket);
         Assert.Equal("Böhnke.png", cfg.Sponsors["U8"]);
         Assert.Equal("Böhnke.png", cfg.Sponsors["U10"]);
@@ -29,21 +27,18 @@ public class AppConfigTests
     public void FromEnvironment_ReadsAllVariables()
     {
         var cfg = AppConfig.FromEnvironment(Env(
-            ("CLUB_ID", "42"), ("UPLOAD_POST_API_KEY", "secret"),
-            ("UPLOAD_POST_USER", "Andere"), ("STATE_BUCKET", "bucket")));
+            ("CLUB_ID", "42"), ("STATE_BUCKET", "bucket")));
 
         Assert.Equal(42, cfg.ClubId);
-        Assert.Equal("secret", cfg.UploadPostApiKey);
-        Assert.Equal("Andere", cfg.UploadPostUser);
         Assert.Equal("bucket", cfg.StateBucket);
     }
 
     [Fact]
     public void FromEnvironment_EmptyValuesCountAsUnset()
     {
-        var cfg = AppConfig.FromEnvironment(Env(("UPLOAD_POST_API_KEY", " "), ("STATE_BUCKET", ""), ("CLUB_ID", "")));
+        var cfg = AppConfig.FromEnvironment(Env(("INSTAGRAM_ACCESS_TOKEN", " "), ("STATE_BUCKET", ""), ("CLUB_ID", "")));
 
-        Assert.Null(cfg.UploadPostApiKey);
+        Assert.Null(cfg.Instagram.AccessToken);
         Assert.Null(cfg.StateBucket);
         Assert.Equal(621, cfg.ClubId);
     }
@@ -74,12 +69,11 @@ public class AppConfigTests
     }
 
     [Fact]
-    public void FromEnvironment_PublisherDefaultsToUploadPost()
+    public void FromEnvironment_InstagramDefaults()
     {
         var cfg = AppConfig.FromEnvironment(Env());
 
-        Assert.Equal("upload-post", cfg.Publisher);
-        Assert.Equal("graph.instagram.com", cfg.Instagram!.ApiHost);
+        Assert.Equal("graph.instagram.com", cfg.Instagram.ApiHost);
         Assert.Equal("v25.0", cfg.Instagram.ApiVersion);
         Assert.Null(cfg.Instagram.AccessToken);
     }
@@ -88,19 +82,16 @@ public class AppConfigTests
     public void FromEnvironment_ReadsInstagramVariables()
     {
         var cfg = AppConfig.FromEnvironment(Env(
-            ("PUBLISHER", "Instagram"), ("INSTAGRAM_USER_ID", "1784"), ("INSTAGRAM_ACCESS_TOKEN", "tok"),
+            ("INSTAGRAM_USER_ID", "1784"), ("INSTAGRAM_ACCESS_TOKEN", "tok"),
             ("MEDIA_BUCKET", "media"), ("INSTAGRAM_API_HOST", "graph.facebook.com"), ("INSTAGRAM_API_VERSION", "v26.0")));
 
-        Assert.Equal("instagram", cfg.Publisher);
         Assert.Equal(new InstagramConfig("1784", "tok", "media", "graph.facebook.com", "v26.0"), cfg.Instagram);
     }
 
-    [Theory]
-    [InlineData("PUBLISHER", "facebook")]
-    [InlineData("INSTAGRAM_API_HOST", "example.com")]
-    public void FromEnvironment_InvalidPublisherSettings_Throw(string key, string value)
+    [Fact]
+    public void FromEnvironment_InvalidInstagramHost_Throws()
     {
-        var e = Assert.Throws<ArgumentException>(() => AppConfig.FromEnvironment(Env((key, value))));
-        Assert.Contains(key, e.Message);
+        var e = Assert.Throws<ArgumentException>(() => AppConfig.FromEnvironment(Env(("INSTAGRAM_API_HOST", "example.com"))));
+        Assert.Contains("INSTAGRAM_API_HOST", e.Message);
     }
 }
